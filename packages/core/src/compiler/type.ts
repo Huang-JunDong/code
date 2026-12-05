@@ -9,8 +9,8 @@ export interface CompilerPluginParams {
   fileMap: Record<string, File>;
   result: { errors: Error[] };
   entry: string;
+  /** 预览 iframe：文档以 srcdoc 形式写入（配合 sandbox 隔离） */
   iframe: HTMLIFrameElement;
-  render: boolean;
 }
 
 export interface CompilerPluginResult {
@@ -18,12 +18,9 @@ export interface CompilerPluginResult {
   styles: Array<string>;
   links: Array<string>;
   html: Array<string>;
+  /** 额外注入预览文档 </head> 前的脚本内容（如 eruda 调试工具） */
+  headScripts?: Array<string>;
 }
-
-/** @deprecated Use CompilerPluginParams instead */
-export type ComplierPluginParams = CompilerPluginParams;
-/** @deprecated Use CompilerPluginResult instead */
-export type ComplierPluginResult = CompilerPluginResult;
 
 export class File {
   filename: string;

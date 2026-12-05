@@ -24,12 +24,13 @@ export interface Store {
   showEruda: boolean;
   openConsole: boolean;
   reverse: boolean;
+  /** 预览沙箱隔离（opaque origin），默认开启 */
+  sandbox: boolean;
   excludeTools: Control[];
   editor: any | null; // Monaco Editor 实例
   rerenderID: number; // 用于 preview 刷新的标识，当点击刷新按钮该值 +1 触发刷新
   codeSize: number;
   vueVersion: 2 | 3;
-  typescriptVersion: string;
   theme: Theme;
   reloadLanguageTools: (withMarkers?: boolean) => void;
   document: string;
@@ -84,12 +85,13 @@ export const store = reactive<Store>({
   showEruda: params.get('showEruda') === 'true',
   openConsole: params.get('openConsole') === 'true',
   reverse: params.get('reverse') === 'true',
+  // 预览沙箱隔离（opaque origin），默认开启；关闭后用户代码与宿主同源（遗留行为）
+  sandbox: params.get('sandbox') !== 'false',
   excludeTools: safeParseJson<Control[]>(params.get('excludeTools'), []),
   editor: null,
   rerenderID: 0,
   codeSize: Number(params.get('codeSize') || 14),
   vueVersion: Number(params.get('vueVersion') || 3) as 2 | 3,
-  typescriptVersion: '5.0.4',
   theme:
     (params.get('theme') as Theme) || (localStorage.getItem(LocalThemeKey) as Theme) || 'light',
   reloadLanguageTools: () => {},
@@ -124,7 +126,9 @@ watch(
     for (const key in store.files) {
       fileMap[key] = store.files[key].code;
     }
-    location.hash = utoa(JSON.stringify(fileMap));
+    // 使用 replaceState 同步 hash，避免每次编辑都新增一条浏览器历史记录
+    const url = `${location.pathname}${location.search}#${utoa(JSON.stringify(fileMap))}`;
+    history.replaceState(null, '', url);
   },
   { deep: true }
 );
@@ -149,7 +153,8 @@ function syncStoreToUrl(keys: string[]) {
           } else {
             url.searchParams.set(key, String(val));
           }
-          history.pushState({}, '', url);
+          // replaceState：配置项同步到 URL 不应产生历史记录
+          history.replaceState(null, '', url);
         }
       },
       { deep: true }
@@ -167,6 +172,7 @@ syncStoreToUrl([
   'showEruda',
   'openConsole',
   'reverse',
+  'sandbox',
   'excludeTools',
   'codeSize',
   'theme',

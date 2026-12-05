@@ -8,7 +8,7 @@ const indexHtml = `
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Code player</title>
-    <link href="//unpkg.com/layui@2.8.16/dist/css/layui.css" rel="stylesheet">
+    <link href="//unpkg.com/layui@2.13.9/dist/css/layui.css" rel="stylesheet">
   </head>
   <body>
     <div class="layui-btn-container">
@@ -35,8 +35,8 @@ const indexHtml = `
 const importMap = `
 {
   "imports": {
-    "layui": "https://esm.sh/layui@2.8.16",
-    "layui/": "https://esm.sh/layui@2.8.16/"
+    "layui": "https://esm.sh/layui@2.13.9",
+    "layui/": "https://esm.sh/layui@2.13.9/"
   }
 }
 `.trim();

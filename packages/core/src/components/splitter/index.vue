@@ -19,6 +19,7 @@ const props = withDefaults(
     initSplit: '50%',
     showLeft: true,
     showRight: true,
+    fixedHeight: undefined,
     vertical: false,
   }
 );
@@ -94,7 +95,9 @@ const dragEnd = () => {
   draggerDOM.value.style.backgroundColor = 'transparent';
   showMask.value = false;
   nextTick(() => {
-    store.editor && toRaw(store.editor).layout?.();
+    if (store.editor) {
+      toRaw(store.editor).layout?.();
+    }
   });
 };
 

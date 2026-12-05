@@ -1,18 +1,15 @@
 // @ts-ignore
-import * as worker from 'monaco-editor/esm/vs/editor/editor.worker';
+import { start } from 'monaco-editor/editor/editor.worker.start.js';
+import { createTypeScriptWorkerLanguageService } from '@volar/monaco/worker';
+import type { LanguageServiceEnvironment, LanguageServicePlugin } from '@volar/monaco/worker';
+import { create as createTypeScriptServicePlugin } from 'volar-service-typescript';
+import { createNpmFileSystem } from '@volar/jsdelivr';
+import { createVueLanguageServicePlugins } from '@vue/language-service';
+import { createVueLanguagePlugin } from '@vue/language-core';
+import { URI } from 'vscode-uri';
 import type * as monaco from 'monaco-editor';
-import {
-  createJsDelivrFs,
-  createJsDelivrUriResolver,
-  decorateServiceEnvironment,
-} from '@volar/cdn';
-import { VueCompilerOptions, resolveConfig } from '@vue/language-service';
-import {
-  createLanguageService,
-  createLanguageHost,
-  createServiceEnvironment,
-} from '@volar/monaco/worker';
-import type { WorkerHost, WorkerMessage } from './env';
+// TypeScript 编译器直接打包进 worker，不再从 CDN 远程加载（离线可用、无供应链风险）
+import * as ts from 'typescript';
 
 const originalFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
@@ -45,94 +42,55 @@ globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
   return originalFetch(new Request(nextUrl, req.clone()), init);
 };
 
-export interface CreateData {
-  tsconfig: {
-    compilerOptions?: import('typescript').CompilerOptions;
-    vueCompilerOptions?: Partial<VueCompilerOptions>;
-  };
-  dependencies: Record<string, string>;
-}
+// npm 包类型获取（ATA）的版本提示，来源为主线程同步的 import-map 解析结果
+let dependencies: Record<string, string> = {};
 
-let locale: string;
-
-let ts: typeof import('typescript');
-let tsLocalized: any;
-
-self.onmessage = async (msg: MessageEvent<WorkerMessage>) => {
-  if (msg.data?.event === 'init') {
-    if (msg.data.tsLocale) {
-      locale = msg.data.tsLocale;
-    }
-
-    [ts, tsLocalized] = await Promise.all([
-      importTsFromCdn(msg.data.tsVersion),
-      locale &&
-        fetchJson(
-          `https://cdn.jsdmirror.com/npm/typescript@${msg.data.tsVersion}/lib/${locale}/diagnosticMessages.generated.json`
-        ),
-    ]);
-    self.postMessage('inited');
-    return;
+self.addEventListener('message', (e: MessageEvent) => {
+  const data = e.data as { __codeplayer_dependencies?: Record<string, string> } | undefined;
+  if (data?.__codeplayer_dependencies) {
+    dependencies = data.__codeplayer_dependencies;
   }
+});
 
-  worker.initialize(
-    (ctx: monaco.worker.IWorkerContext<WorkerHost>, { tsconfig, dependencies }: CreateData) => {
-      const { options: compilerOptions } = ts.convertCompilerOptionsFromJson(
-        tsconfig?.compilerOptions || {
-          allowImportingTsExtensions: true,
-          allowJs: true,
-          checkJs: true,
-          jsx: 'Preserve',
-          module: 'ESNext',
-          moduleResolution: 'Bundler',
-          target: 'ES6',
-        },
-        ''
-      );
-      const env = createServiceEnvironment();
-      const host = createLanguageHost(ctx.getMirrorModels, env, '/', compilerOptions);
-      const jsDelivrFs = createJsDelivrFs(ctx.host.onFetchCdnFile);
-      const jsDelivrUriResolver = createJsDelivrUriResolver('/node_modules', dependencies);
-
-      if (locale) {
-        env.locale = locale;
-      }
-      if (tsLocalized) {
-        host.getLocalizedDiagnosticMessages = () => tsLocalized;
-      }
-
-      decorateServiceEnvironment(env, jsDelivrUriResolver, jsDelivrFs);
-
-      return createLanguageService(
-        { typescript: ts as any },
-        env,
-        resolveConfig(ts as any, {}, compilerOptions, tsconfig.vueCompilerOptions || {}),
-        host
-      );
-    }
-  );
+const compilerOptions = {
+  ...ts.getDefaultCompilerOptions(),
+  allowImportingTsExtensions: true,
+  allowJs: true,
+  checkJs: false,
+  jsx: ts.JsxEmit.Preserve,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  target: ts.ScriptTarget.ESNext,
+  strict: false,
+  skipLibCheck: true,
+  noImplicitAny: false,
+  esModuleInterop: true,
+  isolatedModules: true,
 };
 
-async function importTsFromCdn(tsVersion: string) {
-  const _module = globalThis.module;
-  (globalThis as any).module = { exports: {} };
-  const tsUrl = `https://cdn.jsdmirror.com/npm/typescript@${tsVersion}/lib/typescript.js`;
-  // ESM Worker 不支持 importScripts，使用 fetch + eval 加载脚本
-  const response = await fetch(tsUrl);
-  const scriptText = await response.text();
-  (0, eval)(scriptText);
-  const ts = globalThis.module.exports;
-  globalThis.module = _module;
-  return ts as typeof import('typescript');
-}
+const env: LanguageServiceEnvironment = {
+  workspaceFolders: [URI.file('/')],
+  // npm 包声明文件按需从 jsDelivr 拉取（离线时降级为无类型提示，不影响功能运行）
+  fs: createNpmFileSystem(undefined, (pkgName) => dependencies[pkgName]),
+};
 
-async function fetchJson<T>(url: string) {
-  try {
-    const res = await fetch(url);
-    if (res.status === 200) {
-      return await res.json();
-    }
-  } catch {
-    // ignore
-  }
-}
+start((ctx: monaco.worker.IWorkerContext) => {
+  return createTypeScriptWorkerLanguageService({
+    typescript: ts,
+    compilerOptions,
+    env,
+    uriConverter: {
+      asUri: (fileName) => URI.file(fileName),
+      asFileName: (uri) => uri.fsPath,
+    },
+    workerContext: ctx,
+    languagePlugins: [
+      // VueCompilerOptions 交由语言插件内部补全默认值，仅指定 Vue 3 目标
+      createVueLanguagePlugin(ts, compilerOptions, { target: 3 } as any, (uri) => uri.fsPath),
+    ],
+    languageServicePlugins: [
+      ...createVueLanguageServicePlugins(ts),
+      ...(createTypeScriptServicePlugin(ts) as LanguageServicePlugin[]),
+    ],
+  });
+});

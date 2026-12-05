@@ -27,9 +27,14 @@ onMounted(() => {
   );
 });
 
-function share() {
-  navigator.clipboard.writeText(location.href);
-  message('已将链接复制至剪切板', { type: 'success' });
+async function share() {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    message('已将链接复制至剪切板', { type: 'success' });
+  } catch (error) {
+    // 非 HTTPS 环境或权限被拒绝时降级提示
+    message('复制失败，请手动复制浏览器地址栏链接', { type: 'danger' });
+  }
 }
 </script>
 

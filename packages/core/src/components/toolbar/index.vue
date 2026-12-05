@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { store } from '@/store';
 import SettingIcon from './icons/setting.vue';
+import AiIcon from './icons/ai.vue';
 import RefreshIcon from './icons/refresh.vue';
 import ShareIcon from './icons/share.vue';
 import DocsIcon from './icons/docs.vue';
@@ -44,6 +45,7 @@ const toggleMobileFileBar = () => {
         </svg>
       </button>
       <SettingIcon />
+      <AiIcon />
     </div>
     <div class="toolbar-right">
       <DocsIcon />

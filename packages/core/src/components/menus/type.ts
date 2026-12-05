@@ -55,8 +55,7 @@ export type ConfigType = {
 };
 
 export type OptionsType =
-  | ItemType[]
-  | ((e: Event, config: ConfigType) => ItemType[] | Promise<ItemType[]>);
+  ItemType[] | ((e: Event, config: ConfigType) => ItemType[] | Promise<ItemType[]>);
 
 export interface MenuElement extends HTMLElement {
   direction?: LayoutMenuDirection;

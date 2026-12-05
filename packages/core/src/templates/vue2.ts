@@ -56,8 +56,8 @@ export default {
 const importMap = `
 {
   "imports": {
-    "vue": "https://esm.sh/vue@2.7.15",
-    "element-ui": "https://esm.sh/element-ui@2.15.14?deps=vue@2.7.15",
+    "vue": "https://esm.sh/vue@2.7.16",
+    "element-ui": "https://esm.sh/element-ui@2.15.14?deps=vue@2.7.16",
     "element-ui/": "https://esm.sh/element-ui@2.15.14/"
   }
 }

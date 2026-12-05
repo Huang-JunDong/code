@@ -1,33 +1,24 @@
 import * as Babel from '@babel/standalone';
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
-import { createRemoteLoader, detectFramework, collectErrors, getErrorResult } from './utils';
+import { detectFramework, collectErrors, getErrorResult, invalidateCompiled } from './utils';
 
-// CDN 源配置（主源 + 备选源）
-const SOLID_PRESET_URLS = [
-  'https://esm.sh/babel-preset-solid@1.9.0',
-  'https://cdn.jsdmirror.com/npm/babel-preset-solid@1.9.0/+esm',
-  'https://unpkg.com/babel-preset-solid@1.9.0?module',
-];
+// Solid JSX 转换：babel-preset-solid 需以 ESM 形式与 @babel/standalone 组合，
+// 其 npm 包（CJS 工厂）在打包环境下与 standalone 内置插件表不兼容（_applyDefaults 冲突），
+// 因此这是工具链 CDN 本地化的唯一例外：运行时从 esm.sh 加载 ESM 版 preset。
+// 待 babel-preset-solid 发布原生 ESM/Babel 8 兼容版本后可回归本地打包。
+const SOLID_PRESET_URL = 'https://esm.sh/babel-preset-solid@1.9.19';
 
-// 使用工厂函数创建带缓存和容灾的加载器
-const loadSolidPreset = createRemoteLoader<any>(SOLID_PRESET_URLS[0], SOLID_PRESET_URLS.slice(1));
-
+let presetPromise: Promise<any> | null = null;
 let presetRegistered = false;
-let presetRegistering: Promise<void> | null = null;
 
 async function ensureSolidPreset(): Promise<void> {
   if (presetRegistered) return;
-  if (presetRegistering) return presetRegistering;
-
-  presetRegistering = (async () => {
-    const solidPreset = await loadSolidPreset();
+  presetPromise ??= (async () => {
+    const solidPreset = (await import(/* @vite-ignore */ SOLID_PRESET_URL)).default;
     Babel.registerPreset('solid', solidPreset);
     presetRegistered = true;
-  })().finally(() => {
-    presetRegistering = null;
-  });
-
-  return presetRegistering;
+  })();
+  return presetPromise;
 }
 
 export async function transformSolid(params: CompilerPluginParams): Promise<Error[] | undefined> {
@@ -62,6 +53,7 @@ export async function transformSolid(params: CompilerPluginParams): Promise<Erro
           });
           file.compiled.js = result?.code || '';
         } catch (error) {
+          invalidateCompiled(file);
           collectErrors(errors, error);
         }
       })

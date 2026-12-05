@@ -5,6 +5,7 @@ import type { Instance, Props } from 'tippy.js';
 import { TooltipText } from '@/constant';
 import { store } from '@/store';
 
+const emit = defineEmits(['click']);
 const reference = ref();
 let tippyDOM: Instance<Props> | undefined;
 
@@ -38,8 +39,9 @@ onUnmounted(() => {
     role="button"
     aria-label="重命名文件"
     tabindex="0"
-    @keydown.enter="$emit('click')"
-    @keydown.space.prevent="$emit('click')"
+    @click="emit('click')"
+    @keydown.enter="emit('click')"
+    @keydown.space.prevent="emit('click')"
   >
     <svg
       xmlns="http://www.w3.org/2000/svg"

@@ -26,17 +26,12 @@ export default defineConfig({
   },
   define: {
     'process.env.NODE_ENV': '"production"',
+    // @babel/types 8 内部探针（浏览器无 process）
+    'process.env.BABEL_TYPES_8_BREAKING': 'false',
   },
   base: './',
   worker: {
     format: 'es',
-    rollupOptions: {
-      output: {
-        globals: {
-          typescript: 'ts',
-        },
-      },
-    },
   },
   build: {
     emptyOutDir: true,
@@ -46,6 +41,8 @@ export default defineConfig({
       },
       formats: ['es', 'cjs'],
       fileName: '[name]',
+      // vite 6+：库模式 CSS 产物名，保持对外约定 'style.css'
+      cssFileName: 'style',
     },
     rollupOptions: {
       external: [/^vue/],

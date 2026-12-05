@@ -1,110 +1,29 @@
 <script setup lang="ts">
-import { ref, Ref, onMounted, onUnmounted, watch } from 'vue';
+import { ref, Ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { store } from '@/store';
 import { MapFile } from '@/constant';
 import { Compiler } from '@/compiler';
 import Loading from '../loading/index.vue';
-import { Hooks, ComplierPluginParams, ComplierPluginResult } from '@/compiler/type';
+import { Hooks, CompilerPluginParams, CompilerPluginResult } from '@/compiler/type';
+
+const emit = defineEmits<{
+  (e: 'ready'): void;
+  (e: 'error', errors: Error[]): void;
+}>();
 
 const errors = ref<Error[]>([]);
+const runtimeErrors = ref<Error[]>([]);
+const errorsDismissed = ref(false);
+const allErrors = computed(() => [
+  ...errors.value.map((e) => ({ kind: 'compile', message: e.message, stack: e.stack })),
+  ...runtimeErrors.value.map((e) => ({ kind: 'runtime', message: e.message, stack: e.stack })),
+]);
+const readyEmitted = ref(false);
 const previewDOM = ref() as Ref<HTMLDivElement>;
 const iframe = ref<HTMLIFrameElement>();
 const loading = ref(true);
 let loadingTimer: ReturnType<typeof setTimeout> | null = null;
 let runId = 0;
-let erudaResizeObserver: ResizeObserver | null = null;
-let consoleSafeAreaRafId: number | null = null;
-let lastConsoleSafeAreaHeight = -1;
-
-function ensureConsoleSafeAreaStyle(doc: Document) {
-  const styleId = '__codeplayer_console_safe_area_style__';
-  if (doc.getElementById(styleId)) return;
-  const style = doc.createElement('style');
-  style.id = styleId;
-  style.textContent = `
-body {
-  padding-bottom: var(--codeplayer-console-safe-area, 0px) !important;
-}
-`.trim();
-  (doc.head || doc.documentElement).appendChild(style);
-}
-
-function scheduleSetConsoleSafeArea(height: number) {
-  const nextHeight = Math.max(0, Math.floor(height));
-  if (nextHeight === lastConsoleSafeAreaHeight) return;
-
-  if (consoleSafeAreaRafId !== null) {
-    cancelAnimationFrame(consoleSafeAreaRafId);
-    consoleSafeAreaRafId = null;
-  }
-
-  consoleSafeAreaRafId = requestAnimationFrame(() => {
-    consoleSafeAreaRafId = null;
-    if (nextHeight === lastConsoleSafeAreaHeight) return;
-    lastConsoleSafeAreaHeight = nextHeight;
-    setConsoleSafeArea(nextHeight);
-  });
-}
-
-function setConsoleSafeArea(height: number) {
-  const doc = iframe.value?.contentDocument;
-  if (!doc) return;
-  ensureConsoleSafeAreaStyle(doc);
-  doc.documentElement.style.setProperty(
-    '--codeplayer-console-safe-area',
-    `${Math.max(0, Math.floor(height))}px`
-  );
-}
-
-function getErudaDevtoolsElement() {
-  const eruda = (iframe.value?.contentWindow as any)?.__eruda;
-  return (eruda?._shadowRoot?.querySelector?.('.eruda-dev-tools') ?? null) as HTMLElement | null;
-}
-
-function updateConsoleSafeArea() {
-  if (!store.openConsole) {
-    scheduleSetConsoleSafeArea(0);
-    return;
-  }
-  const devtools = getErudaDevtoolsElement();
-  if (!devtools) return;
-  const view = devtools.ownerDocument.defaultView;
-  const display = view ? view.getComputedStyle(devtools).display : '';
-  if (display === 'none') {
-    scheduleSetConsoleSafeArea(0);
-    return;
-  }
-  scheduleSetConsoleSafeArea(devtools.getBoundingClientRect().height);
-}
-
-function installConsoleSafeAreaObserver() {
-  erudaResizeObserver?.disconnect();
-  erudaResizeObserver = null;
-  const devtools = getErudaDevtoolsElement();
-  if (!devtools) return;
-  if (typeof ResizeObserver === 'undefined') {
-    updateConsoleSafeArea();
-    return;
-  }
-  erudaResizeObserver = new ResizeObserver((entries) => {
-    if (!store.openConsole) {
-      scheduleSetConsoleSafeArea(0);
-      return;
-    }
-    const entry = entries[0];
-    const target = entry?.target as HTMLElement | undefined;
-    if (!target) return;
-    const view = target.ownerDocument.defaultView;
-    const display = view ? view.getComputedStyle(target).display : '';
-    if (display === 'none') {
-      scheduleSetConsoleSafeArea(0);
-      return;
-    }
-    scheduleSetConsoleSafeArea(entry.contentRect?.height ?? target.getBoundingClientRect().height);
-  });
-  erudaResizeObserver.observe(devtools);
-  updateConsoleSafeArea();
-}
 
 function beginLoading(delay = 0) {
   if (loadingTimer) {
@@ -132,6 +51,8 @@ function endLoading() {
 // 防抖定时器
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 const DEBOUNCE_DELAY = 300;
+// 编辑触发的刷新延迟展示 Loading，避免闪烁
+const DISPLAY_LOADING_DELAY = 1500;
 
 // 防抖刷新函数
 function debouncedRefresh() {
@@ -139,11 +60,44 @@ function debouncedRefresh() {
     clearTimeout(debounceTimer);
   }
   debounceTimer = setTimeout(() => {
-    refreshSandbox();
+    runSandbox(DISPLAY_LOADING_DELAY);
   }, DEBOUNCE_DELAY);
 }
 
+function emitErrorEvent() {
+  emit('error', [...errors.value, ...runtimeErrors.value]);
+}
+
+// 接收 iframe 内运行时错误（srcdoc 运行时垫片 postMessage 上报）与控制台开关同步
+const handleRuntimeMessage = (event: MessageEvent) => {
+  if (event.source !== iframe.value?.contentWindow) return;
+  const data = event.data as {
+    __codeplayer_runtime_error__?: boolean;
+    __codeplayer_console_toggled?: boolean;
+    message?: string;
+  } | null;
+  if (!data) return;
+  if (data.__codeplayer_console_toggled !== undefined) {
+    // eruda 入口按钮在预览内切换控制台时同步回宿主
+    store.openConsole = data.__codeplayer_console_toggled;
+    return;
+  }
+  if (data.__codeplayer_runtime_error__ === true) {
+    runtimeErrors.value = [
+      ...runtimeErrors.value,
+      new Error(String(data.message || 'Unknown error')),
+    ];
+    errorsDismissed.value = false;
+    emitErrorEvent();
+  }
+};
+
+onMounted(() => {
+  window.addEventListener('message', handleRuntimeMessage);
+});
+
 onUnmounted(() => {
+  window.removeEventListener('message', handleRuntimeMessage);
   if (debounceTimer) {
     clearTimeout(debounceTimer);
   }
@@ -151,67 +105,37 @@ onUnmounted(() => {
     clearTimeout(loadingTimer);
     loadingTimer = null;
   }
-  erudaResizeObserver?.disconnect();
-  erudaResizeObserver = null;
-  if (consoleSafeAreaRafId !== null) {
-    cancelAnimationFrame(consoleSafeAreaRafId);
-    consoleSafeAreaRafId = null;
-  }
-  lastConsoleSafeAreaHeight = -1;
 });
+
+// eruda 调试工具源码本地打包（按需动态加载原始源码，内联进预览文档）
+// 不再从 esm.sh 等 CDN 运行时加载，离线可用、无供应链风险
+let erudaSourcePromise: Promise<string> | null = null;
+
+async function loadErudaSource(): Promise<string> {
+  erudaSourcePromise ??= import('eruda/eruda.js?raw').then((m) => m.default);
+  return erudaSourcePromise;
+}
 
 const erudaPlugin = (hooks: Hooks) => {
   if (store.showEruda === false) {
     return;
   }
-  hooks.hook('before-emit', (_: ComplierPluginParams, items: ComplierPluginResult) => {
-    items.modules.unshift(
-      `import eruda from 'https://esm.sh/eruda@3.0.1';
-if (window.__eruda) {
-  window.__eruda.destroy();
-}
-window.__eruda = eruda;
-eruda.init();`.trim()
-    );
-  });
 
-  hooks.hook('after-emit', () => {
-    const checkEruda = () => {
-      const eruda = (iframe.value?.contentWindow as any)?.__eruda;
-      if (eruda) {
-        if (eruda._entryBtn) {
-          eruda._entryBtn.hide();
-        }
-        if (store.openConsole) {
-          eruda.show();
-        }
-        installConsoleSafeAreaObserver();
-        eruda._entryBtn?._events?.click?.push(() => {
-          // eruda transition is 0.3s
-          setTimeout(() => {
-            const devtools = eruda?._shadowRoot?.querySelector?.(
-              '.eruda-dev-tools'
-            ) as HTMLElement | null;
-            const display = (devtools as any)?.computedStyleMap?.()?.get?.('display')?.value;
-            store.openConsole = display === 'block';
-            updateConsoleSafeArea();
-          }, 300);
-        });
-        return true;
-      }
-      return false;
-    };
-
-    if (!checkEruda()) {
-      const timer = setInterval(() => {
-        if (checkEruda()) {
-          clearInterval(timer);
-        }
-      }, 100);
-      setTimeout(() => {
-        clearInterval(timer);
-      }, 10000);
-    }
+  hooks.hook('before-emit', async (_: CompilerPluginParams, items: CompilerPluginResult) => {
+    const source = await loadErudaSource();
+    // eruda 为 UMD 包：以内联经典脚本形式进入预览文档（self 即 window）
+    // 控制台开关通过 postMessage 与宿主双向同步；安全区适配由垫片提供的
+    // __codeplayer_setupConsoleSafeArea 完成（沙箱模式下无法跨文档操作）
+    const bootstrap = [
+      source,
+      ';window.__eruda = window.eruda;',
+      'window.eruda.init();',
+      'if (window.__eruda._entryBtn) { window.__eruda._entryBtn.hide(); }',
+      'window.addEventListener("message", function (e) { var d = e.data; if (d && typeof d.__codeplayer_toggle_console !== "undefined" && window.__eruda) { if (d.__codeplayer_toggle_console) { window.__eruda.show(); } else { window.__eruda.hide(); } } });',
+      'if (window.__eruda._entryBtn && window.__eruda._entryBtn._events && window.__eruda._entryBtn._events.click) { window.__eruda._entryBtn._events.click.push(function () { setTimeout(function () { try { var devtools = window.__eruda._shadowRoot && window.__eruda._shadowRoot.querySelector(".eruda-dev-tools"); var visible = !!(devtools && window.getComputedStyle(devtools).display !== "none"); window.parent.postMessage({ __codeplayer_console_toggled: visible }, "*"); } catch (e) {} }, 320); }); }',
+      'if (window.__codeplayer_setupConsoleSafeArea) { window.__codeplayer_setupConsoleSafeArea(); }',
+    ].join('\n');
+    items.headScripts = [...(items.headScripts ?? []), bootstrap];
   });
 };
 
@@ -223,16 +147,10 @@ const compiler = new Compiler({
 watch(
   () => store.openConsole,
   (val) => {
-    const eruda = (iframe.value?.contentWindow as any)?.__eruda;
-    if (eruda) {
-      if (val) {
-        eruda.show();
-      } else {
-        eruda.hide();
-      }
-    }
+    // 沙箱模式下无法跨文档调用 eruda，通过 postMessage 通知预览内脚本
+    iframe.value?.contentWindow?.postMessage({ __codeplayer_toggle_console: val }, '*');
     setTimeout(() => {
-      installConsoleSafeAreaObserver();
+      iframe.value?.contentWindow?.postMessage({ __codeplayer_toggle_console: val }, '*');
     }, 350);
   }
 );
@@ -269,33 +187,41 @@ watch(
     ) {
       return;
     }
-    refreshSandbox();
+    debouncedRefresh();
   },
   { deep: true }
 );
 
 watch(() => store.rerenderID, renderSandbox);
 
-async function renderSandbox() {
+function createFreshIframe() {
+  // 每次运行都重建 iframe：彻底丢弃旧文档及其副作用
+  // （定时器、window 监听器、已挂载的应用实例），避免编辑越改越卡
+  iframe.value?.remove();
+  const iframeEl = document.createElement('iframe');
+  iframeEl.className = 'codeplayer-iframe';
+  // 沙箱隔离：不给 allow-same-origin，用户代码运行在 opaque origin，
+  // 无法访问宿主 DOM / Cookie / Storage，也无法劫持顶层窗口
+  if (store.sandbox) {
+    iframeEl.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups');
+  }
+  previewDOM.value.append(iframeEl);
+  iframe.value = iframeEl;
+}
+
+// 统一的沙箱运行入口：文档以 srcdoc 组装（见 emit-html 插件），
+// 编辑刷新与首渲染仅 Loading 展示策略不同
+async function runSandbox(loadingDelay = 0) {
   if (!previewDOM.value) {
     return;
   }
 
   const currentRunId = ++runId;
-  beginLoading();
-
-  // 建立一个新的 iframe
-  erudaResizeObserver?.disconnect();
-  erudaResizeObserver = null;
-  if (consoleSafeAreaRafId !== null) {
-    cancelAnimationFrame(consoleSafeAreaRafId);
-    consoleSafeAreaRafId = null;
-  }
-  lastConsoleSafeAreaHeight = -1;
-  iframe.value?.remove();
-  iframe.value = document.createElement('iframe');
-  iframe.value.className = 'codeplayer-iframe';
-  previewDOM.value.append(iframe.value);
+  beginLoading(loadingDelay);
+  createFreshIframe();
+  // 新一轮运行：清空上一轮的运行时错误，避免同一条错误跨刷新重复展示
+  runtimeErrors.value = [];
+  errorsDismissed.value = false;
 
   const result: { errors: Error[] } = { errors: [] };
   try {
@@ -304,47 +230,50 @@ async function renderSandbox() {
       result,
       entry: store.entry,
       iframe: iframe.value as HTMLIFrameElement,
-      render: true,
     });
     errors.value = result.errors;
   } catch (e) {
     errors.value = [e as Error];
-  } finally {
-    if (currentRunId === runId) {
-      endLoading();
+  }
+
+  // srcdoc 文档的 load 事件在模块脚本执行完成后触发（module 脚本阻塞 load），
+  // 8s 超时兜底（如模块内部长期顶层 await）
+  const iframeEl = iframe.value as HTMLIFrameElement;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    iframeEl.addEventListener('load', finish, { once: true });
+    setTimeout(finish, 8000);
+  });
+
+  if (currentRunId === runId) {
+    endLoading();
+    if (!readyEmitted.value) {
+      readyEmitted.value = true;
+      emit('ready');
+    }
+    // 同步控制台初始状态
+    iframeEl.contentWindow?.postMessage({ __codeplayer_toggle_console: store.openConsole }, '*');
+    if (errors.value.length || runtimeErrors.value.length) {
+      emitErrorEvent();
     }
   }
 }
 
-async function refreshSandbox() {
-  if (!previewDOM.value) {
-    return;
-  }
-  if (!iframe.value) {
-    return;
-  }
+async function renderSandbox() {
+  await runSandbox(0);
+}
 
-  const currentRunId = ++runId;
-  beginLoading(1500);
+function dismissErrors() {
+  errorsDismissed.value = true;
+}
 
-  // 建立一个新的 iframe
-  const result: { errors: Error[] } = { errors: [] };
-  try {
-    await compiler.run({
-      fileMap: store.files,
-      result,
-      entry: store.entry,
-      iframe: iframe.value as HTMLIFrameElement,
-      render: false,
-    });
-    errors.value = result.errors;
-  } catch (e) {
-    errors.value = [e as Error];
-  } finally {
-    if (currentRunId === runId) {
-      endLoading();
-    }
-  }
+function formatError(err: { kind: string; message: string; stack?: string }): string {
+  return (err.kind === 'runtime' ? '[Runtime] ' : '[Compile] ') + (err.stack || err.message);
 }
 </script>
 
@@ -352,5 +281,90 @@ async function refreshSandbox() {
   <div class="codeplayer-iframe-container">
     <div ref="previewDOM" class="codeplayer-iframe-host"></div>
     <Loading v-if="loading" />
+    <!-- 编译 / 运行错误浮层 -->
+    <div v-if="allErrors.length && !errorsDismissed" class="codeplayer-error-overlay">
+      <div class="codeplayer-error-header">
+        <span class="codeplayer-error-title">
+          {{ allErrors.length > 1 ? `发现 ${allErrors.length} 个错误` : '发现 1 个错误' }}
+        </span>
+        <button
+          class="codeplayer-error-close"
+          type="button"
+          title="关闭提示"
+          @click="dismissErrors"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14">
+            <path
+              fill="currentColor"
+              d="M12 10.586l4.95-4.95 1.414 1.414-4.95 4.95 4.95 4.95-1.414 1.414-4.95-4.95-4.95 4.95-1.414-1.414 4.95-4.95-4.95-4.95L7.05 5.636z"
+            />
+          </svg>
+        </button>
+      </div>
+      <div class="codeplayer-error-body">
+        <pre v-for="(err, i) in allErrors" :key="i" class="codeplayer-error-item">{{
+          formatError(err)
+        }}</pre>
+      </div>
+    </div>
   </div>
 </template>
+
+<style lang="less">
+.codeplayer-error-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 998;
+  max-height: 45%;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--codeplayer-error-bgc, #2b1a1d);
+  border-top: 1px solid var(--codeplayer-error-border, #f53f3f);
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.25);
+  font-family: @font-family;
+  .codeplayer-error-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    background-color: var(--codeplayer-error-border, #f53f3f);
+    color: #fff;
+    font-size: 12px;
+    line-height: 18px;
+    flex-shrink: 0;
+    user-select: none;
+    .codeplayer-error-close {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border: none;
+      border-radius: 3px;
+      background: transparent;
+      color: #fff;
+      cursor: pointer;
+      &:hover {
+        background-color: rgba(255, 255, 255, 0.2);
+      }
+    }
+  }
+  .codeplayer-error-body {
+    flex: 1;
+    overflow: auto;
+    padding: 6px 8px;
+  }
+  .codeplayer-error-item {
+    margin: 0 0 6px;
+    padding: 4px 6px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    font-size: 12px;
+    line-height: 18px;
+    font-family: Consolas, Monaco, 'Courier New', monospace;
+    color: var(--codeplayer-error-text, #ffbbbb);
+  }
+}
+</style>

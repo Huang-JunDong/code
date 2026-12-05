@@ -66,6 +66,8 @@ export const getFileLanguage = (filename: string): string => {
     jsx: 'javascript',
     ts: 'typescript',
     tsx: 'typescript',
+    // Monaco 无内置 sass 语言，映射到 scss 以获得语法高亮与颜色选择器
+    sass: 'scss',
     svelte: 'html', // Svelte 直接使用 HTML 语言服务（语法高亮 + 智能提示）
   };
   return languageMap[ext] || ext;

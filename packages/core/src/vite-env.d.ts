@@ -10,19 +10,23 @@ declare interface Window {
   __eruda: any;
 }
 
-// Monaco 语言模式类型声明
-// 这些模块的 setupMode 函数用于手动初始化语言服务
-// 绕过 onLanguage 回调在打包后不触发的问题
-declare module 'monaco-editor/esm/vs/language/css/cssMode' {
-  export function setupMode(defaults: any): void;
+// Monaco 0.58+ 的 worker 启动入口（未随包发布类型声明）
+declare module 'monaco-editor/editor/editor.worker.start.js' {
+  export function start<TClient extends object>(
+    createClient: (ctx: import('monaco-editor').worker.IWorkerContext<any>) => TClient
+  ): TClient;
 }
 
-declare module 'monaco-editor/esm/vs/language/html/htmlMode' {
-  export function setupMode(defaults: any): import('monaco-editor').IDisposable;
+// babel-preset-solid 无类型声明（导出 Babel 插件配置对象）
+declare module 'babel-preset-solid' {
+  const preset: any;
+  export default preset;
 }
 
-declare module 'monaco-editor/esm/vs/language/json/jsonMode' {
-  export function setupMode(defaults: any): void;
+// babel-plugin-jsx-dom-expressions（Solid JSX 转换插件，无类型声明）
+declare module 'babel-plugin-jsx-dom-expressions' {
+  const plugin: any;
+  export default plugin;
 }
 
 // Babel standalone 类型声明

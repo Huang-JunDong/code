@@ -1,58 +1,6 @@
 import { CompilerPluginParams } from '@/compiler/type';
 
 /**
- * 远程模块加载器工厂
- * 解决重复的动态加载逻辑，提供缓存和容灾能力
- */
-export function createRemoteLoader<T>(
-  primaryUrl: string,
-  fallbackUrls: string[] = [],
-  timeout = 10000
-) {
-  let cached: T | null = null;
-  let loading: Promise<T> | null = null;
-
-  async function loadFromUrl(url: string): Promise<T> {
-    // 使用 Promise.race 实现超时控制
-    const importPromise = import(/* @vite-ignore */ url).then((module) => module.default || module);
-
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error(`Load timeout: ${url}`)), timeout);
-    });
-
-    return Promise.race([importPromise, timeoutPromise]);
-  }
-
-  return async function load(): Promise<T> {
-    if (cached) return cached;
-    if (loading) return loading;
-
-    loading = (async () => {
-      const urls = [primaryUrl, ...fallbackUrls];
-
-      for (let i = 0; i < urls.length; i++) {
-        try {
-          cached = await loadFromUrl(urls[i]);
-          return cached;
-        } catch (error) {
-          if (i === urls.length - 1) {
-            throw new Error(`Failed to load module from all sources: ${urls.join(', ')}`);
-          }
-        }
-      }
-
-      throw new Error('No URLs provided for remote loader');
-    })();
-
-    try {
-      return await loading;
-    } finally {
-      loading = null;
-    }
-  };
-}
-
-/**
  * 解析 import-map.json 并检测框架类型
  */
 export function detectFramework(params: CompilerPluginParams, frameworkKeys: string[]): boolean {
@@ -89,4 +37,13 @@ export function collectErrors(errors: Error[], error: unknown): void {
  */
 export function getErrorResult(errors: Error[]): Error[] | undefined {
   return errors.length > 0 ? errors : undefined;
+}
+
+/**
+ * 编译失败时清空该文件的旧编译产物，
+ * 避免预览在报错后仍静默使用上一次成功编译的过期代码
+ */
+export function invalidateCompiled(file: { compiled: { js: string; css: string } }): void {
+  file.compiled.js = '';
+  file.compiled.css = '';
 }

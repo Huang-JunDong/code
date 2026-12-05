@@ -127,3 +127,14 @@
   width: 8px;
   height: 8px;
 }
+
+// 小屏对话框：避免超出视口
+@media (max-width: 400px) {
+  .codeplayer-dialog-mask .codeplayer-dialog {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    min-width: 0;
+    width: auto;
+  }
+}

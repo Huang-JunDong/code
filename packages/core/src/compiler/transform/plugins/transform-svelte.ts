@@ -1,21 +1,14 @@
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
-import { createRemoteLoader, detectFramework, collectErrors, getErrorResult } from './utils';
+import { detectFramework, collectErrors, getErrorResult, invalidateCompiled } from './utils';
 
-// CDN 源配置（主源 + 备选源）
-const SVELTE_COMPILER_URLS = [
-  'https://esm.sh/svelte@5.55.1/compiler',
-  'https://cdn.jsdmirror.com/npm/svelte@5.55.1/compiler/index.mjs',
-  'https://unpkg.com/svelte@5.55.1/compiler/index.mjs',
-  'https://esm.sh/svelte@4/compiler',
-  'https://cdn.jsdmirror.com/npm/svelte@4/compiler/index.mjs',
-  'https://unpkg.com/svelte@4/compiler/index.mjs',
-];
+// Svelte 编译器本地打包，按需动态加载（仅项目中存在 .svelte 文件时才会加载对应分块）
+// 不再从 esm.sh/unpkg 等 CDN 运行时加载，离线可用、版本锁定、无供应链风险
+let compilerPromise: Promise<any> | null = null;
 
-// 使用工厂函数创建带缓存和容灾的加载器
-const loadSvelteCompiler = createRemoteLoader<any>(
-  SVELTE_COMPILER_URLS[0],
-  SVELTE_COMPILER_URLS.slice(1)
-);
+async function loadSvelteCompiler(): Promise<any> {
+  compilerPromise ??= import('svelte/compiler');
+  return compilerPromise;
+}
 
 export async function transformSvelte(params: CompilerPluginParams): Promise<Error[] | undefined> {
   // 使用统一的框架检测函数，与 Solid 保持一致
@@ -65,6 +58,7 @@ export async function transformSvelte(params: CompilerPluginParams): Promise<Err
             file.compiled.css = result.css.code;
           }
         } catch (error) {
+          invalidateCompiled(file);
           collectErrors(errors, error);
         }
       })

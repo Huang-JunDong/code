@@ -43,13 +43,38 @@ export class Compiler {
     // before-transform
     await this.hooks.callHook('before-transform', params);
     // transform
-    await this.hooks.callHook('transform', params);
+    // 注意：hookable 6 的 callHook 不再透传回调返回值，
+    // 因此 transform 插件返回的 Error[] 需通过 callHookWith 显式收集
+    const transformErrors = await this.hooks.callHookWith(
+      async (hooks: Array<(...args: any[]) => any>, args: any[]) => {
+        const collected: Error[] = [];
+        for (const hook of hooks) {
+          const res = (await hook(...args)) as Error[] | undefined;
+          if (Array.isArray(res)) {
+            collected.push(...res);
+          }
+        }
+        return collected;
+      },
+      'transform' as any,
+      [params] as any
+    );
+    if (transformErrors?.length) {
+      params.result.errors.push(...(transformErrors as Error[]));
+    }
     // before-compile
     await this.hooks.callHook('before-compile', params);
-    // compile-module
-    const compiledResult = (await this.hooks.callHook(
-      'compile-module',
-      params
+    // compile-module（生成预览模块产物，同样需要显式收集返回值）
+    const compiledResult = (await this.hooks.callHookWith(
+      async (hooks: Array<(...args: any[]) => any>, args: any[]) => {
+        let res: CompilerPluginResult | undefined;
+        for (const hook of hooks) {
+          res = (await hook(...args)) as CompilerPluginResult | undefined;
+        }
+        return res;
+      },
+      'compile-module' as any,
+      [params] as any
     )) as CompilerPluginResult;
     // before-emit
     await this.hooks.callHook('before-emit', params, compiledResult);

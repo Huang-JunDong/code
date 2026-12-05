@@ -113,7 +113,6 @@ const options = computed<OnlineEditorOptions>(() => ({
 const currentFiles = ref<EditorExportFile[]>([]);
 const handleCodeChange = (files: EditorExportFile[]) => {
   currentFiles.value = files;
-  console.log(files,'当前代码文件');
 };
 
 const toggleMenu = () => {

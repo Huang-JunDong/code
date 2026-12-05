@@ -13,6 +13,7 @@ import {
 import less from 'less';
 import { compileString as compileSassString } from 'sass';
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
+import { invalidateCompiled } from './utils';
 
 export const transformVue2 = async (params: CompilerPluginParams): Promise<Error[] | undefined> => {
   const { fileMap } = params;
@@ -35,6 +36,7 @@ export const transformVue2 = async (params: CompilerPluginParams): Promise<Error
 
         if (descriptor?.errors.length) {
           _errors.push(...(descriptor?.errors as unknown as Error[]));
+          invalidateCompiled(file);
           return;
         }
 
@@ -45,6 +47,7 @@ export const transformVue2 = async (params: CompilerPluginParams): Promise<Error
 
         if (scriptLang && scriptLang !== 'ts' && scriptLang !== 'js') {
           _errors.push(new Error(`Only lang="ts" or lang="js" is supported for <script> blocks.`));
+          invalidateCompiled(file);
           return;
         }
 
@@ -63,6 +66,7 @@ export const transformVue2 = async (params: CompilerPluginParams): Promise<Error
         const [clientScript, bindings, scriptErrors] = clientScriptResult;
         if (scriptErrors) {
           _errors.push(...scriptErrors);
+          invalidateCompiled(file);
           return;
         }
         clientCode += clientScript;
@@ -72,6 +76,7 @@ export const transformVue2 = async (params: CompilerPluginParams): Promise<Error
           const [code, templateErrors] = await doCompileTemplate(descriptor, id, bindings, isTS);
           if (templateErrors) {
             _errors.push(...templateErrors);
+            invalidateCompiled(file);
             return;
           }
           clientCode += code;
@@ -93,6 +98,7 @@ export const transformVue2 = async (params: CompilerPluginParams): Promise<Error
         const [css, styleErrors] = await doCompileStyle(descriptor, id, filename);
         if (styleErrors) {
           _errors.push(...styleErrors);
+          invalidateCompiled(file);
           return;
         }
         if (css) {
@@ -227,6 +233,8 @@ async function doCompileTemplate(
     isProduction: false,
     bindings: bindingMetadata,
     isTS,
+    // 该包的 prettify 默认开启且会动态 import prettier（Node API，浏览器不可用）
+    prettify: false,
     compilerOptions: {
       // ...vue3SFCOptions?.template?.compilerOptions,
       scopeId: id,
@@ -238,10 +246,16 @@ async function doCompileTemplate(
     return ['', templateResult.errors as unknown as Error[]];
   }
 
+  // compiler-sfc-browser-vue2 的 compileTemplate().code 为 Promise，需等待实际产物
+  const templateCode =
+    (templateResult.code as unknown) instanceof Promise
+      ? await templateResult.code
+      : templateResult.code;
+
   const fnName = 'render';
 
   let code =
-    `\n${templateResult.code.replace(
+    `\n${String(templateCode).replace(
       /\nexport (function|const) (render|ssrRender)/,
       `$1 ${fnName}`
     )}` + `\n${COMP_IDENTIFIER}.${fnName} = ${fnName}`;

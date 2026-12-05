@@ -2,7 +2,8 @@
   <div class="codeplayer-monaco-editor-outer">
     <div ref="containerRef" class="codeplayer-monaco-editor"></div>
     <div class="code-tools">
-      <FormatIcon @click="formatCode" />
+      <!-- format 按钮此前未检查 excludeTools（copy 组件内部已自查） -->
+      <FormatIcon v-if="!store.excludeTools.includes('format')" @click="formatCode" />
       <CopyIcon />
     </div>
   </div>
@@ -124,6 +125,8 @@ onMounted(async () => {
     inlineSuggest: {
       enabled: false,
     },
+    // 显式启用颜色装饰器：CSS 颜色值前显示色块，悬停可打开取色器
+    colorDecorators: true,
     // 启用快速建议（智能提示）
     quickSuggestions: {
       other: true,
@@ -131,7 +134,8 @@ onMounted(async () => {
       strings: true,
     },
     suggestOnTriggerCharacters: true,
-    wordBasedSuggestions: true,
+    // monaco 0.58+ 该选项由布尔改为枚举
+    wordBasedSuggestions: 'currentDocument',
     'semanticHighlighting.enabled': true,
     fixedOverflowWidgets: true,
     // 移动端滚动条优化
@@ -290,6 +294,12 @@ onBeforeUnmount(() => {
     }
   }
   &:hover {
+    .code-tools {
+      display: flex;
+    }
+  }
+  // 触屏设备无 hover：工具条常显（格式化/复制）
+  @media (hover: none) {
     .code-tools {
       display: flex;
     }

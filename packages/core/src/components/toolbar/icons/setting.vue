@@ -88,7 +88,8 @@ const initSettingMenu = () => {
           text: item.label,
           class: store.theme === item.value ? activeClass : '',
           callback: () => {
-            ((store.theme = item.value as Theme), localStorage.setItem(LocalThemeKey, item.value));
+            store.theme = item.value as Theme;
+            localStorage.setItem(LocalThemeKey, item.value);
           },
           uniqueActive: true,
         })),

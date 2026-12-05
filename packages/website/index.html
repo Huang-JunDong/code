@@ -5,6 +5,21 @@
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Code</title>
+    <style>
+      html,
+      body,
+      #app {
+        height: 100%;
+      }
+      @supports (height: 100dvh) {
+        html,
+        body,
+        #app {
+          /* 移动端动态视口高度：避免地址栏收起/展开造成的裁切 */
+          height: 100dvh;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="app">

@@ -171,10 +171,9 @@ export default class RightMenu {
   destroyMenu(): void {
     const menuList = document.querySelectorAll('.codeplayer-right-menu-list');
     // 清除所有菜单栏, 有多少清多少
-    menuList &&
-      menuList.forEach((item) => {
-        item.parentNode?.removeChild(item);
-      });
+    menuList.forEach((item) => {
+      item.parentNode?.removeChild(item);
+    });
     // 移除所有事件
     this.removeEvent();
     this.menu = null;
@@ -326,7 +325,7 @@ export default class RightMenu {
     // 添加二级菜单
     if (opt.children && opt.children.length) {
       const ul = this.renderMenu(opt.children);
-      li.addEventListener('mouseenter', (e) => {
+      li.addEventListener('mouseenter', () => {
         li.appendChild(ul);
         layoutMenuPositionEffect(li, ul);
       });

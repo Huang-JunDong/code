@@ -83,6 +83,24 @@ const handleFilenameKeyDown = ({ key, target }: KeyboardEvent) => {
   }
 };
 
+// 支持引用的扩展名（与编译器 extensions 列表一致，另含样式/标记类）
+const VALID_EXTENSIONS = [
+  '.js',
+  '.ts',
+  '.jsx',
+  '.tsx',
+  '.vue',
+  '.svelte',
+  '.json',
+  '.css',
+  '.less',
+  '.scss',
+  '.sass',
+  '.html',
+];
+// 非法字符：路径分隔符 / 控制字符 / HTML 敏感字符
+const INVALID_FILENAME_RE = /[\\/<>"'|`#$%^&{}[\];\s]/;
+
 // 校验文件名是否合法
 const validateFilenameError = (filename: string): string | null => {
   if (!filename || filename === originFilename.value) {
@@ -90,6 +108,13 @@ const validateFilenameError = (filename: string): string | null => {
   }
   if (store.files[filename]) {
     return `已存在同名文件 ${filename}`;
+  }
+  if (INVALID_FILENAME_RE.test(filename)) {
+    return '文件名包含非法字符（不允许路径分隔符、空格及特殊符号）';
+  }
+  const ext = filename.slice(filename.lastIndexOf('.')).toLowerCase();
+  if (!filename.includes('.') || !VALID_EXTENSIONS.includes(ext)) {
+    return `不支持的文件类型，支持：${VALID_EXTENSIONS.join(' ')}`;
   }
   return null;
 };

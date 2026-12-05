@@ -45,8 +45,8 @@ const appVue = `
 const importMap = `
 {
   "imports": {
-    "vue": "https://esm.sh/vue@3.5.26",
-    "@arco-design/web-vue": "https://esm.sh/@arco-design/web-vue?deps=vue@3.5.26",
+    "vue": "https://esm.sh/vue@3.5.47",
+    "@arco-design/web-vue": "https://esm.sh/@arco-design/web-vue?deps=vue@3.5.47",
     "@arco-design/web-vue/": "https://esm.sh/@arco-design/web-vue/"
   }
 }

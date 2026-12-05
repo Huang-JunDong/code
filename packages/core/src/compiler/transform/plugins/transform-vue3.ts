@@ -14,6 +14,7 @@ import {
 import less from 'less';
 import { compileString as compileSassString } from 'sass';
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
+import { invalidateCompiled } from './utils';
 
 export const transformVue3 = async (params: CompilerPluginParams): Promise<Error[] | undefined> => {
   const { fileMap } = params;
@@ -35,6 +36,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
 
         if (errors.length) {
           _errors.push(...errors);
+          invalidateCompiled(file);
           return;
         }
 
@@ -45,6 +47,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
 
         if (scriptLang && scriptLang !== 'ts' && scriptLang !== 'js') {
           _errors.push(new Error(`Only lang="ts" or lang="js" is supported for <script> blocks.`));
+          invalidateCompiled(file);
           return;
         }
 
@@ -63,6 +66,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
         const [clientScript, bindings, scriptErrors] = clientScriptResult;
         if (scriptErrors) {
           _errors.push(...scriptErrors);
+          invalidateCompiled(file);
           return;
         }
         clientCode += clientScript;
@@ -72,6 +76,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
           const [code, templateErrors] = await doCompileTemplate(descriptor, id, bindings, isTS);
           if (templateErrors) {
             _errors.push(...templateErrors);
+            invalidateCompiled(file);
             return;
           }
           clientCode += code;
@@ -93,6 +98,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
         const [css, styleErrors] = await doCompileStyle(descriptor, id, filename);
         if (styleErrors) {
           _errors.push(...styleErrors);
+          invalidateCompiled(file);
           return;
         }
         if (css) {

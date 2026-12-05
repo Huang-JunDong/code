@@ -132,6 +132,14 @@ export interface OnlineEditorOptions {
    */
   showEruda?: boolean;
   /**
+   * @description_en Sandbox isolation for the preview iframe (opaque origin). Default: true.
+   * Set to false to run user code same-origin with the host page (legacy behavior,
+   * enables persistent storage access but exposes host DOM/cookies to user code).
+   * @description_zh 预览 iframe 沙箱隔离（opaque origin），默认开启。设为 false 时用户代码
+   * 与宿主页面同源运行（遗留行为，可用持久化存储，但用户代码可访问宿主 DOM/Cookie）
+   */
+  sandbox?: boolean;
+  /**
    * @description_en The link of document
    * @description_zh 文档链接地址
    */

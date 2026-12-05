@@ -43,23 +43,23 @@ export default App;
 const importMap = `
 {
   "imports": {
-    "react": "https://esm.sh/react@19.2.1",
-    "react/": "https://esm.sh/react@19.2.1/",
-    "react-dom": "https://esm.sh/react-dom@19.2.1",
-    "react-dom/": "https://esm.sh/react-dom@19.2.1/",
-    "antd": "https://esm.sh/antd@6.3.1?external=react,react-dom,@ant-design/colors,@ant-design/fast-color,@rc-component/mini-decimal,react-is&bundle",
-    "@ant-design/icons": "https://esm.sh/@ant-design/icons@6.1.1?external=react,react-dom,@ant-design/colors",
-    "@ant-design/icons/": "https://esm.sh/@ant-design/icons@6.1.1/",
+    "react": "https://esm.sh/react@19.3.1",
+    "react/": "https://esm.sh/react@19.3.1/",
+    "react-dom": "https://esm.sh/react-dom@19.3.1",
+    "react-dom/": "https://esm.sh/react-dom@19.3.1/",
+    "antd": "https://esm.sh/antd@6.7.2?external=react,react-dom,@ant-design/colors,@ant-design/fast-color,@rc-component/mini-decimal,react-is&bundle",
+    "@ant-design/icons": "https://esm.sh/@ant-design/icons@6.3.4?external=react,react-dom,@ant-design/colors",
+    "@ant-design/icons/": "https://esm.sh/@ant-design/icons@6.3.4/",
     "@ant-design/colors": "https://fastly.jsdelivr.net/npm/@ant-design/colors@8.0.1/+esm",
     "@ant-design/fast-color": "https://fastly.jsdelivr.net/npm/@ant-design/fast-color@3.0.1/+esm",
     "@rc-component/mini-decimal": "https://fastly.jsdelivr.net/npm/@rc-component/mini-decimal@1.1.3/+esm",
     "antd-style": "https://esm.sh/antd-style@4.1.0?external=react,react-dom,antd",
     "antd-style/": "https://esm.sh/antd-style@4.1.0/",
     "clsx": "https://esm.sh/clsx@2.1.1",
-    "dayjs": "https://esm.sh/dayjs@1.11.11",
-    "dayjs/": "https://esm.sh/dayjs@1.11.11/",
-    "react-is": "https://esm.sh/react-is@19.2.1",
-    "react-is/": "https://esm.sh/react-is@19.2.1/"
+    "dayjs": "https://esm.sh/dayjs@1.11.23",
+    "dayjs/": "https://esm.sh/dayjs@1.11.23/",
+    "react-is": "https://esm.sh/react-is@19.3.1",
+    "react-is/": "https://esm.sh/react-is@19.3.1/"
   }
 }
 `.trim();

@@ -94,6 +94,12 @@ createApp(App).mount('#app');`,
 </template>
 ```
 
+> 💡 `initFiles`（或分享链接）中未提供 `import-map.json` 时，组件会根据 `appType` 自动补充对应模板的默认 import map，保证 `vue` 等裸模块名可以正常解析。
+
+### 错误提示
+
+预览区底部内置错误浮层，实时展示编译错误（`[Compile]`）与运行时错误（`[Runtime]`，通过 `window.onerror` / `unhandledrejection` 捕获），修复代码后浮层自动消失，也可手动关闭。
+
 ## ⚙️ 配置项
 
 
@@ -113,6 +119,7 @@ createApp(App).mount('#app');`,
 | `theme`        | `'light'                 | 'dark'` | `'light'`                  |
 | `openConsole`  | `boolean`                | `false` | 是否默认打开控制台         |
 | `showEruda`    | `boolean`                | `false` | 是否展示 Eruda 调试工具    |
+| `sandbox`      | `boolean`                | `true`  | 预览沙箱隔离（opaque origin）。设为 `false` 时用户代码与宿主同源（可用持久化存储，但用户代码可访问宿主 DOM/Cookie，慎用） |
 | `document`     | `string`                 | -       | 文档链接地址               |
 | `github`       | `string`                 | -       | GitHub 地址                |
 
@@ -121,6 +128,8 @@ createApp(App).mount('#app');`,
 | 事件名 | 参数 | 说明 |
 |------|------|------|
 | `code-change` | `EditorExportFile[]` | 编辑器内容变化时触发，实时导出全部文件代码 |
+| `ready` | - | 预览首次渲染完成时触发 |
+| `error` | `Error[]` | 编译 / 运行错误发生时触发（含堆栈） |
 
 ```vue
 <script setup lang="ts">
@@ -130,10 +139,20 @@ import 'online-editor/style.css';
 const handleCodeChange = (files: EditorExportFile[]) => {
   console.log(files);
 };
+const handleReady = () => {
+  console.log('preview ready');
+};
+const handleError = (errors: Error[]) => {
+  console.error(errors);
+};
 </script>
 
 <template>
-  <OnlineEditor @code-change="handleCodeChange" />
+  <OnlineEditor
+    @code-change="handleCodeChange"
+    @ready="handleReady"
+    @error="handleError"
+  />
 </template>
 ```
 
@@ -203,6 +222,30 @@ traverseDirectory(distDir);
 ```
 
 如果你的产物目录不是 `dist`，把最后的参数改成对应目录名即可。
+
+## 🤖 AI 助手
+
+内置 AI 面板（工具栏机器人图标），接入各家大模型实现「描述需求 → 生成/修改代码 → 自动写入文件并刷新预览」：
+
+- **服务商**：OpenAI / DeepSeek / Moonshot（Kimi）/ 智谱 GLM / 通义千问 / Anthropic / 自定义（任意 OpenAI 兼容端点，含中转站与自建网关）
+- **BYOK 模式**：API Key 仅保存在本地浏览器 localStorage，请求由浏览器直连所配置的服务商，不经任何中间服务
+- **流式输出**：SSE 流式渲染，可随时中止
+- **写入机制**：解析回复中「```语言:文件名」形式的代码块，写入对应文件（路径穿越/非法名自动拒绝），编辑器与预览同步刷新
+- **兼容性**：某服务商浏览器直连受限（CORS）时，将接口地址换为官方中转网关或自建代理即可
+
+使用：点击工具栏 AI 图标 → ⚙ 设置 填入服务商 / 接口地址 / API Key / 模型 → 输入需求发送。保留手动敲入代码的全部能力，AI 与手动编辑共存。
+
+## 🌐 外部资源本地化策略
+
+组件内的外部 HTTP 资源分为三类，采用不同策略：
+
+| 类别 | 资源 | 策略 |
+| --- | --- | --- |
+| 工具链（编辑器能力） | TypeScript 编译器、Svelte 编译器、babel-preset-solid、eruda 调试工具 | **已完全本地化**：全部打包进组件产物（按需分块加载），离线可用，无 CDN 供应链风险 |
+| 预览运行时依赖 | import-map.json 中的 vue / arco / antd / element-ui 等框架库 | **保留 CDN（esm.sh），可自由编辑替换**：这是 Playground 的核心机制——预览运行的框架版本由用户通过 `import-map.json` 控制，内置本地包会破坏"用户自选版本"的能力 |
+| 任意 npm 包类型提示 | Volar worker 按需从 jsDelivr 拉取 npm 包的 .d.ts（ATA） | **保留远程（渐进增强）**：包集合无法穷举打包；离线/被拦截时静默降级为无类型提示，不影响编辑与运行 |
+
+如需完全内网部署：将 import-map.json 中的 CDN 地址替换为你内网镜像（该文件在文件栏可直接编辑），并接受类型提示降级或自建 fs provider。
 
 ## 📄 License
 

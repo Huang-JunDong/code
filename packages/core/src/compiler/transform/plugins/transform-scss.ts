@@ -1,5 +1,6 @@
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
 import { compileString } from 'sass';
+import { invalidateCompiled } from './utils';
 
 export async function transformSass(params: CompilerPluginParams): Promise<Error[] | undefined> {
   const { fileMap } = params;
@@ -16,6 +17,7 @@ export async function transformSass(params: CompilerPluginParams): Promise<Error
           code = (await compileString(code)).css;
           file.compiled.css = code;
         } catch (error) {
+          invalidateCompiled(file);
           errors.push(error as Error);
         }
       })

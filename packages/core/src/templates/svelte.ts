@@ -156,8 +156,8 @@ h1 {
 const importMap = `
 {
   "imports": {
-    "svelte": "https://esm.sh/svelte@5.55.1",
-    "svelte/": "https://esm.sh/svelte@5.55.1/"
+    "svelte": "https://esm.sh/svelte@5.60.2",
+    "svelte/": "https://esm.sh/svelte@5.60.2/"
   }
 }
 `.trim();

@@ -2,9 +2,9 @@
 import { ref, Ref, watch, nextTick } from 'vue';
 const props = withDefaults(
   defineProps<{
-    show: boolean;
-    modelValue: string;
-    error: string | null;
+    show?: boolean;
+    modelValue?: string;
+    error?: string | null;
   }>(),
   {
     show: false,

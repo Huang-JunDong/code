@@ -3,6 +3,7 @@ import { watch, computed, ref, onUnmounted } from 'vue';
 import { store } from '@/store';
 import { atou } from '@/utils';
 import { getTemplate, File } from '@/compiler';
+import { MapFile } from '@/constant';
 import { OnlineEditorOptions, EditorExportFile } from '@/type';
 import Toolbar from './toolbar/index.vue';
 import Splitter from './splitter/index.vue';
@@ -10,10 +11,13 @@ import FileBar from './file-bar/index.vue';
 import CodeEditor from './monaco-editor/index.vue';
 import Preview from './preview/index.vue';
 import Loading from './loading/index.vue';
+import AiPanel from './ai-panel/index.vue';
 
 const props = defineProps<{ options?: OnlineEditorOptions }>();
 const emit = defineEmits<{
   (e: 'codeChange', files: EditorExportFile[]): void;
+  (e: 'ready'): void;
+  (e: 'error', errors: Error[]): void;
 }>();
 
 const loaded = ref(false);
@@ -139,6 +143,16 @@ function initFileSystem() {
       files[filename] = new File(filename, fallback[filename]);
     }
   }
+
+  // 用户通过 initFiles / 分享链接传入文件但缺少 import-map.json 时，
+  // 补充对应模板的默认 import map，避免预览崩溃且裸模块名（如 'vue'）无法解析
+  if (!files[MapFile]) {
+    const defaultImportMap = (getTemplate(appType) as Record<string, string>)[MapFile];
+    if (typeof defaultImportMap === 'string') {
+      files[MapFile] = new File(MapFile, defaultImportMap);
+    }
+  }
+
   store.files = files;
 
   // 初始化入口文件
@@ -200,6 +214,7 @@ watch(
     :class="{ 'is-mobile': store.isMobile, 'no-toolbar': !store.showToolbar }"
   >
     <Toolbar v-if="store.showToolbar" />
+    <AiPanel @close="() => {}" />
     <!-- 移动端布局 -->
     <template v-if="store.isMobile">
       <!-- 移动端选项卡 -->
@@ -256,7 +271,7 @@ watch(
           class="mobile-panel"
           :class="{ active: store.mobileView === 'preview' }"
         >
-          <Preview />
+          <Preview @ready="emit('ready')" @error="(errs: Error[]) => emit('error', errs)" />
           <Loading v-if="!loaded" />
         </div>
       </div>
@@ -280,7 +295,7 @@ watch(
                 <CodeEditor />
               </template>
               <template #[PreviewSlotName]>
-                <Preview />
+                <Preview @ready="emit('ready')" @error="(errs: Error[]) => emit('error', errs)" />
                 <Loading v-if="!loaded" />
               </template>
             </Splitter>

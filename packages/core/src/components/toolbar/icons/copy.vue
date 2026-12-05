@@ -30,19 +30,36 @@ onMounted(() => {
 const copied = ref(false);
 let timer: any;
 
-function copyCode() {
+async function copyCode() {
+  if (timer) {
+    clearTimeout(timer);
+  }
   try {
-    if (timer) {
-      clearTimeout(timer);
-    }
-    const code = store.files[store.activeFile].code || '';
-    navigator.clipboard.writeText(code);
+    const code = store.files[store.activeFile]?.code || '';
+    await navigator.clipboard.writeText(code);
     copied.value = true;
     timer = setTimeout(() => {
       copied.value = false;
     }, 3000);
   } catch (error) {
-    message('复制失败: ' + String(error), { type: 'danger' });
+    // 非 HTTPS 环境或权限被拒绝时降级为 execCommand
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = store.files[store.activeFile]?.code || '';
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      textarea.remove();
+      if (!ok) throw new Error('execCommand copy failed', { cause: error });
+      copied.value = true;
+      timer = setTimeout(() => {
+        copied.value = false;
+      }, 3000);
+    } catch {
+      message('复制失败: ' + String((error as Error)?.message || error), { type: 'danger' });
+    }
   }
 }
 </script>

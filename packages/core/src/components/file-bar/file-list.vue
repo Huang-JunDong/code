@@ -18,7 +18,6 @@ import SvelteSVG from '@/assets/svelte.svg';
 import DefaultFileSVG from '@/assets/default_file.svg';
 import RenameFile from './icons/rename-file.vue';
 import DeleteFile from './icons/delete-file.vue';
-import HomeFile from './icons/home-file.vue';
 
 // 文件图标映射表
 const iconMap: Record<string, string> = {
@@ -38,9 +37,9 @@ const iconMap: Record<string, string> = {
 
 const props = withDefaults(
   defineProps<{
-    originFilename: string;
-    error: string | null;
-    modelValue: string;
+    originFilename?: string;
+    error?: string | null;
+    modelValue?: string;
   }>(),
   {
     originFilename: '',
@@ -57,10 +56,14 @@ const emit = defineEmits([
   'handleFilenameKeyDown',
 ]);
 
-const list = computed(() => [
-  ...Object.keys(store.files).filter((file) => file !== MapFile),
-  MapFile,
-]);
+const list = computed(() => {
+  const names = Object.keys(store.files).filter((file) => file !== MapFile);
+  // 仅当 import-map.json 真实存在时才展示，避免点击后打开不存在的文件
+  if (store.files[MapFile]) {
+    names.push(MapFile);
+  }
+  return names;
+});
 
 const getIcon = (filename: string) => {
   const segments = filename?.split('.');
