@@ -1,5 +1,8 @@
-import { activateAutoInsertion, activateMarkers, registerProviders } from '@volar/monaco';
+import { registerProviders } from '@volar/monaco';
 import type { WorkerLanguageService } from '@volar/monaco/worker';
+// activateMarkers / activateAutoInsertion 使用本地防护版：
+// 上游实现对已销毁 model 访问 getVersionId 会抛 "Model is disposed!"（见 volar-activation.ts）
+import { activateAutoInsertionSafe, activateMarkersSafe } from './volar-activation';
 import { editor, languages, Uri } from 'monaco-editor';
 import * as monaco from 'monaco-editor';
 // monaco 0.58+：css/html/json 语言特性（补全/悬停/颜色/诊断）由各特性模块导入时自激活，
@@ -17,6 +20,7 @@ import onigasmWasm from 'onigasm/lib/onigasm.wasm?url';
 import { watchEffect } from 'vue';
 import { getOrCreateModel } from './utils';
 import { registerEmbeddedStyleColorProvider } from './color-provider';
+import { registerVueTemplateCompletionFallback } from './vue-template-completions';
 import { Store } from '@/store';
 import vueWorker from './vue.worker?worker';
 import { getFileLanguage } from '@/compiler';
@@ -172,18 +176,25 @@ export async function reloadLanguageTools(store: Store, withMarkers = true) {
   });
 
   const languageId = ['vue', 'javascript', 'typescript'];
+  // 仅同步 volar 语言服务支持的扩展名（resolveFileLanguageId 只认
+  // vue/json/ts/mts/cts/js/mjs/cjs/tsx/jsx）；html/css 等由 monaco 内置
+  // 语言模式负责，混入会让 volar 刷 "languageId not found" 告警
+  const VOLAR_SYNC_RE = /\.(vue|json|tsx?|mts|cts|[cm]?js|jsx)$/i;
   const getSyncUris = () =>
-    Object.keys(store.files).map((filename) => Uri.parse(`file:///${filename}`));
+    Object.keys(store.files)
+      .filter((filename) => VOLAR_SYNC_RE.test(filename))
+      .map((filename) => Uri.parse(`file:///${filename}`));
 
   const disposeMarkers = withMarkers
-    ? activateMarkers(worker, languageId, 'vue', getSyncUris, editor as any).dispose
+    ? activateMarkersSafe(worker, languageId, 'vue', getSyncUris, editor as any).dispose
     : () => {};
-  const { dispose: disposeAutoInsertion } = activateAutoInsertion(
+  const { dispose: disposeAutoInsertion } = activateAutoInsertionSafe(
     worker,
     languageId,
     getSyncUris,
     editor as any
   );
+  // registerProviders 返回 IDisposable 对象（.dispose() 方法），不是函数
   const disposeProviders = await registerProviders(
     worker,
     languageId,
@@ -194,7 +205,7 @@ export async function reloadLanguageTools(store: Store, withMarkers = true) {
   disposeVue = () => {
     disposeMarkers();
     disposeAutoInsertion();
-    disposeProviders();
+    disposeProviders.dispose();
     worker.dispose();
   };
 }
@@ -243,6 +254,9 @@ export function loadMonacoEnv(store: Store) {
   // Volar 语言服务未提供该能力，纯 .css 文件由内置 css 模式覆盖
   registerEmbeddedStyleColorProvider('vue');
   registerEmbeddedStyleColorProvider('html');
+
+  // Vue 模板区 HTML 属性补全兜底（volar 属性补全依赖在线拉取 lib.dom.d.ts，离线残缺）
+  registerVueTemplateCompletionFallback();
 
   store.reloadLanguageTools = (withMarkers = true) => reloadLanguageTools(store, withMarkers);
   languages.onLanguage('vue', () => store.reloadLanguageTools!(true));
