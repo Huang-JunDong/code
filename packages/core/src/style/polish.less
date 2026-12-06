@@ -156,13 +156,14 @@
   }
 }
 @keyframes cp-dialog-in {
+  // 仅动画 opacity：transform 由布局规则控制（桌面 translateX(-50%) 居中、
+  // 移动端 media query 的 left:12px + transform:none）。若在此插值 transform
+  // 会与移动端布局冲突，入场动画期间对话框瞬移出屏（375px 实测 x=-163.5）。
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(-8px);
   }
   to {
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
   }
 }
 

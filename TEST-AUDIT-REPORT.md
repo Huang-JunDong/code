@@ -1,0 +1,141 @@
+# 测试审核报告 —— online-editor 全量 Playwright 验证
+
+- **执行日期**：2026-12-06
+- **测试环境**：Playwright CLI 1.65.2 + 系统 Chrome（headless）+ website dev server（localhost:5173，消费 core dist 构建产物）
+- **测试范围**：8 模板 × 控制台零报错、14 项编辑器/文件/工具栏/预览功能、13 项 URL 参数矩阵、5 项移动端适配、7 项 AI 面板、9 项边界情况
+- **结果**：**88 用例 = 83 PASS + 5 SKIP（单文件模板无文件切换，合理跳过）+ 0 FAIL**；静态回归 lint / tsc / 59 单测 / 双包构建全绿
+
+---
+
+## 一、套件与用例清单
+
+### T1 模板加载与控制台报错（32 用例，每模板 4 项）
+| 检查项 | 断言 |
+|---|---|
+| T1-{tpl}-load | 8 模板（vue3/vue2/react/svelte/solid/html/javascript/typescript）编辑器挂载 |
+| T1-{tpl}-preview | iframe 存在、`sandbox` 含 `allow-scripts`、srcdoc ≥100 字符（轮询等待重建窗口） |
+| T1-{tpl}-settle | 8 秒稳定期内控制台 0 error/0 warning（已知无害的 `[volar-service-pug/emmet]` web-stub 警告除外） |
+| T1-{tpl}-switch | main.ts ↔ index.html 往返切换（单文件模板 SKIP） |
+
+### T2 文件管理（13 用例，含校验边界）
+| ID | 用例 | 断言要点 |
+|---|---|---|
+| F01 | 新建合法 .vue | tab 出现且激活 |
+| F02 | 新建重名 | `.new-file-error` 提示「已存在同名文件」，不创建 |
+| F03 | 新建含空格名 | 提示「非法字符」 |
+| F04 | 新建 .py 扩展名 | 提示「不支持的文件类型，支持：…」 |
+| F05 | 空名回车 | 输入框关闭、不创建 |
+| F06 | 重命名 | tab 更新为 Renamed.vue |
+| F07 | 重命名为已存在名 | 错误提示、不改名 |
+| F08 | 删除激活文件 | 确认对话框 → 文件消失、activeFile 回到入口 |
+| F09 | 入口文件保护 | **入口行删除按钮不可见**（UI 层保护） |
+| F10 | import-map.json | 无删除/重命名按钮 |
+| F11 | 多文件切换内容保持 | main.ts 加注释后切换往返内容不丢 |
+| F12 | 中文文件名 + 合法扩展名 | 可创建 |
+| F13 | 快速连续切换 5 文件 | 无 disposed-model / 任何报错 |
+
+### T3 编辑器功能（11 用例）
+| ID | 用例 | 断言要点 |
+|---|---|---|
+| E01 | script 区 TS 补全 | `conso` → `console` 建议出现 |
+| E02 | 模板区 HTML 属性补全 | `<div cl` → `class` 建议（离线兜底 provider） |
+| E03 | style 区 CSS 值补全 | `color: re` → `red` 建议 |
+| E04 | Vue 指令补全 + snippet | `v-` → `v-if` 建议；接受插入后无 `$1` 字面残留 |
+| E05 | 语义诊断 | 未定义变量 → `.squiggly-error` 波浪线 |
+| E06 | 主题持久化 | 深色切换 body class + 刷新后保持（localStorage） |
+| E07 | 字号切换 | 16px 生效（computed font-size）+ URL `codeSize=16` 同步 |
+| E08 | hash 同步 | 编辑内容 → `location.hash` 更新（replaceState） |
+| E09 | hash 注入加载 | zlib+base64 hash 还原文件内容 |
+| E10 | 颜色装饰 | style 块 `#ff0000` 行点击后颜色装饰 DOM 渲染 |
+| E11 | 空文件补全 | 空 .ts Ctrl+Space 有基础建议 |
+
+### T4 工具栏与预览（12 用例）
+| ID | 用例 | 断言要点 |
+|---|---|---|
+| T01 | 设置菜单：文件栏开关 | 文件栏隐藏/恢复 |
+| T02 | 设置菜单：翻转布局 | 编辑器与预览的屏幕 x 坐标交换（slot 交换实现） |
+| T03 | 复制代码 | aria-label 变「已复制」+ 剪贴板内容非空 |
+| T04 | 分享链接 | 成功 toast |
+| T05 | 查看文档 / GitHub | window.open 弹窗产生 |
+| T06 | `excludeTools=share,github` | 对应按钮移除、其余保留 |
+| P01 | 编译错误浮层 | 未闭合模板 → overlay `[Compile]` 前缀 + 关闭按钮生效 |
+| P02 | 运行时错误浮层 | `throw` → overlay `[Runtime]` 前缀（需先恢复 P01 的编译错误） |
+| P03 | 修复后恢复 | 撤销 → 浮层消失、srcdoc 恢复 |
+| P04 | 删除 import-map.json | 自动补默认 map、预览不崩 |
+| P05 | import-map.json 坏 JSON | 预览不崩（容错空 map） |
+| P06 | 刷新预览 | iframe srcdoc 重建 |
+
+### T5 URL 参数矩阵（13 用例）
+`theme=dark`、`showCode=false`（DOM 存在但隐藏）、`showPreview=false`、双 false 强制恢复、`reverse=true`（编辑器在右）、`sandbox=false`（移除属性）、`showToolbar=false`、`showFileBar=false`、`codeSize=20`、`activeFile=App.vue`、`entry=main.ts`（入口保护）、`appType=vue2`（vue2 编译管线）、`openConsole=true`（按钮激活态）。
+
+### T6 移动端 375px + AI 面板（12 用例）
+| ID | 用例 | 断言要点 |
+|---|---|---|
+| M01 | 无横向溢出 | scrollWidth ≤ innerWidth |
+| M02 | 代码/预览视图切换控件 | 存在 |
+| M03 | AI 面板全宽 | `.open` 面板宽 ≥300 |
+| M04 | 删除确认对话框 | 375px 内完整可见（**发现并修复动画瞬移 bug**） |
+| M05 | 桌面视口恢复 | isMobile 判定恢复 |
+| A01 | 建议芯片 | 点击填充输入框 |
+| A02 | 选中上下文条 | 编辑器全选 → 清除选中按钮出现 |
+| A03 | 配置模态 | provider 下拉存在 + 保存按钮存在 |
+| A04 | rememberKey=false | 密钥不落 localStorage |
+| A05 | 会话持久化 | `codeplayer_ai_chat_v1` 写入 → reload → 消息恢复 |
+| A06 | 清空对话 | 消息清除 |
+| A07 | 无密钥发送 | 面板错误反馈、不崩溃 |
+
+---
+
+## 二、本轮发现并修复的真实产品缺陷（3 个）
+
+### BUG-1（严重）诊断 markers 随机失效 —— RPC requestId 冲突
+- **现象**：错误/警告波浪线时有时无；同一 worker 上并发诊断请求大量返回空。
+- **根因**：上游 `@volar/monaco` 的 `getRequestId` 用 `WeakMap`（key = `withSyncedResources` 返回的代理对象）计数；实测该 API **每次返回新代理** → 计数器反复从 1 开始 → 并发请求共用同一 requestId → 先完成的请求在 worker 端 `pendingRequests.delete(id)` 后，其余同 id 请求被服务端判定「已取消」而返回空数组。
+- **证据**：对照实验——同代理同时刻 `getDiagnostics(合法递增id, uri)` → `[]`，`getDiagnostics(999, uri)` → `2` 条。
+- **修复**：`volar-activation.ts` 改为**进程级唯一递增 requestId**。
+
+### BUG-2（中）初始诊断丢失 —— model attach 时序竞态
+- **现象**：页面加载后 markers 经常永不出现（直到内容变化）。
+- **根因**：`reloadLanguageTools` 注册 markers 时 editor 可能尚未 `setModel`（model 未 attach）→ 首次 `doValidation` 被 `isAttachedToEditor` 早退，且 `onDidChangeAttached` 在订阅前已发生、不再触发。
+- **修复**：未 attach 时挂一次性 `onDidChangeAttached` 等待，attach 后补跑验证。
+
+### BUG-3（中）移动端对话框入场瞬移出屏
+- **现象**：375px 下删除确认对话框入场瞬间 `x=-163.5`（左移出屏 175px），动画结束才回正。
+- **根因**：`cp-dialog-in` keyframes 硬编码 `translateX(-50%)`（与桌面居中规则匹配），移动端 media query 改为 `left:12px + transform:none` 后，动画帧的 transform 与布局规则冲突 → 双重位移。
+- **修复**：动画仅保留 opacity（transform 完全交给布局规则）。
+
+### 附带清理
+- `preview/index.vue` hash 拼接混入**字面 NUL/SOH 控制字符**（Vue SFC 解析告警）→ 改为 `'\u0000'`/`'\u0001'` 显式转义。
+- `ai/client.ts` 3 处 `no-useless-assignment` 赋值风格修正。
+
+## 三、上游缺陷的既有修复（本轮验证确认有效）
+| 缺陷 | 修复（前一轮已落地，本轮回归确认） |
+|---|---|
+| pug browser stub 致 worker 启动崩溃 | 过滤 `vue-template (jade)` / `pug-beautify` 插件 |
+| monaco 0.58 worker TDZ（`Cannot access 'n' before initialization`） | 服务创建延迟到首次 RPC（Proxy 仅暴露已知方法名） |
+| 上游 activateMarkers/doAutoInsert 对已销毁 model 访问 | 本地防护版（await 后 + 定时器唤醒处 `isDisposed` 校验） |
+| `process is not defined` | worker process-shim（显式函数调用穿透 sideEffects 树摇） |
+| `languageId not found` 告警 | 同步 URI 按 volar 支持扩展名过滤 |
+| 模板属性补全离线残缺 | 纯客户端兜底 provider（全局属性/元素属性/Vue 指令） |
+
+## 四、遗留观察项（非阻断）
+1. **ATA 类型获取**：页面加载时向 `data.jsdelivr.com` 请求 `typescript@latest`（@volar/jsdelivr 渐进增强）；离线时降级为无 npm 类型提示，属预期行为。若需彻底离线可后续加开关。
+2. **坏 import-map.json**：解析容错为空 map、预览不崩；但此时不会自动补默认 map（仅"文件缺失"时补），裸导入的模块在坏 JSON 下仍不可解析（srcdoc 内错误被错误桥接捕获展示）。属边界降级行为。
+3. **单文件模板**（react/solid/html/js/ts）无文件切换入口，相关用例 SKIP。
+4. **streaming 路径**（AI 实际请求）需真实 API Key，自动化覆盖到错误反馈为止；SSE/超时/重试逻辑由 59 个单测覆盖（`ai.spec.ts` 等）。
+
+## 五、复跑方式
+```bash
+# 前置：core 构建产物 + dev server（website 消费 dist，重建 core 后需重启 dev server）
+cd packages/core && pnpm build
+cd packages/website && pnpm dev   # localhost:5173
+
+# 套件（无 Playwright 环境时：npm i playwright && npx playwright install chromium 或用 channel:'chrome'）
+node t1-templates.mjs          # 8 模板 × 控制台零报错
+node t2-files.mjs              # 文件管理 + 校验边界
+node t3-editor.mjs             # 补全×4/诊断/主题/字号/hash/颜色装饰
+node t4-toolbar-preview.mjs    # 工具栏按钮/设置菜单/错误浮层/导入映射容错
+node t5-urlparams.mjs          # URL 参数矩阵 ×13
+node t6-mobile-ai.mjs          # 移动端 375px + AI 面板
+```
+每个用例均采集：控制台 error/warning、pageerror（含堆栈）、requestfailed（排除已知 CDN），并以用例 ID 关联归档（`$TEMP/audit-t*.json`）。

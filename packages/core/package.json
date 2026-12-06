@@ -81,6 +81,7 @@
     "less": "^4.9.1",
     "monaco-editor": "~0.58.0",
     "monaco-editor-textmate": "^4.0.0",
+    "monaco-languageserver-types": "0.4.1",
     "monaco-textmate": "^3.0.1",
     "monaco-volar": "^0.4.0",
     "onigasm": "^2.2.5",

@@ -2,7 +2,9 @@
 // 上游 @volar/monaco 2.4.32 存在竞态：doValidation 在 `await withSyncedResources` 之后
 // 才访问 model（getVersionId），期间文件切换销毁 model 会抛出未捕获的
 // "Model is disposed!"；doAutoInsert 的 100ms 定时器在 model 销毁后仍会触发。
-// 此处复刻上游逻辑，并在每次 await 恢复 / 定时器唤醒时校验 isDisposed。
+// 本文件以上游实现为基准逐行复制，仅在 await 恢复 / 定时器唤醒处追加 isDisposed 守卫，
+// LSP→Monaco 转换直接复用上游同款 monaco-languageserver-types。
+import { toMarkerData, toTextEdit, fromPosition } from 'monaco-languageserver-types';
 import type * as monaco from 'monaco-editor';
 import type { WorkerLanguageService } from '@volar/monaco/worker';
 
@@ -12,63 +14,23 @@ type WorkerLike = {
   withSyncedResources(uris: monaco.Uri[]): Promise<WorkerLanguageService>;
   dispose(): void;
 };
-type ProxiedService = WorkerLanguageService;
-type LspPosition = { line: number; character: number };
-type LspEdit = { range: { start: LspPosition; end: LspPosition }; newText: string };
-type LspDiagnostic = {
-  severity?: number;
-  message: string;
-  range: { start: LspPosition; end: LspPosition };
-  tags?: number[];
-  code?: string | number;
-  source?: string;
-};
 
-// ---- RPC 取消令牌（上游 getRequestId 等价实现）----
-// WorkerLanguageService 的 RPC 方法第一个参数是数字 requestId；
-// 取消时通过代理服务调用 cancelRequest(requestId)，worker 端据其中止。
-const requestIdMap = new WeakMap();
-function getRequestId(token: monaco.CancellationToken, languageService: ProxiedService): number {
-  const nextRequestId = (requestIdMap.get(languageService) ?? 0) + 1;
-  requestIdMap.set(languageService, nextRequestId);
+/** 与上游 markers.js 等价：hover 时的原始诊断详情 */
+export const markers = new WeakMap<monaco.editor.IMarkerData, unknown>();
+
+// ---- RPC 取消令牌（上游 getRequestId 的修正版）----
+// 上游用 WeakMap（key=languageService 代理对象）计数；实测 withSyncedResources
+// 每次返回新代理 → 计数器反复从 1 开始 → 并发请求共用同一 requestId，
+// 先完成的请求在服务端 pendingRequests.delete(id) 后，其余同 id 请求被判定
+// 已取消而返回空诊断。改为进程级唯一递增 id，杜绝冲突。
+let globalRequestId = 0;
+function getRequestId(
+  token: monaco.CancellationToken,
+  languageService: WorkerLanguageService
+): number {
+  const nextRequestId = ++globalRequestId;
   token.onCancellationRequested(() => languageService.cancelRequest(nextRequestId));
   return nextRequestId;
-}
-
-/** LSP Diagnostic → monaco IMarkerData 的轻量转换（内联等价 monaco-languageserver-types） */
-function toMarkerData(diagnostic: LspDiagnostic): monaco.editor.IMarkerData {
-  // LSP 1=Error/2=Warning/3=Info/4=Hint → monaco 8/4/2/1
-  const severityMap: Record<number, monaco.MarkerSeverity> = { 1: 8, 2: 4, 3: 2, 4: 1 };
-  const start = diagnostic.range?.start;
-  const end = diagnostic.range?.end ?? start;
-  return {
-    severity: severityMap[diagnostic.severity ?? 1] ?? 8,
-    message: diagnostic.message,
-    startLineNumber: (start?.line ?? 0) + 1,
-    startColumn: (start?.character ?? 0) + 1,
-    endLineNumber: (end?.line ?? 0) + 1,
-    endColumn: (end?.character ?? 0) + 1,
-    tags: diagnostic.tags ?? [],
-    code: diagnostic.code !== undefined ? String(diagnostic.code) : undefined,
-    source: diagnostic.source,
-  };
-}
-
-function fromPosition(position: { lineNumber: number; column: number }): LspPosition {
-  return { line: position.lineNumber - 1, character: position.column - 1 };
-}
-
-function toTextEdit(edit: LspEdit): monaco.editor.IIdentifiedSingleEditOperation {
-  return {
-    range: {
-      startLineNumber: edit.range.start.line + 1,
-      startColumn: edit.range.start.character + 1,
-      endLineNumber: edit.range.end.line + 1,
-      endColumn: edit.range.end.character + 1,
-    },
-    text: edit.newText,
-    forceMoveMarkers: false,
-  };
 }
 
 /** 模型变更即取消的 token（上游 createTokenForModelChange 的防护版） */
@@ -150,41 +112,61 @@ export function activateMarkersSafe(
   }
 
   function hostingMarkers(model: monaco.editor.ITextModel) {
-    if (!languages.includes(model.getLanguageId?.() ?? (model as any).getModeId?.())) {
+    if (
+      !languages.includes(
+        model.getLanguageId?.() ?? (model as never as { getModeId?: () => string }).getModeId?.()
+      )
+    ) {
       return;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const changeSubscription = model.onDidChangeContent(() => {
       clearTimeout(timer);
-      timer = setTimeout(() => void doValidation(model), 250);
+      timer = setTimeout(() => doValidation(model), 250);
     });
     const visibleSubscription = model.onDidChangeAttached(() => {
       if (model.isAttachedToEditor()) {
         doValidation(model);
-      } else if (!model.isDisposed()) {
-        try {
-          editorApi.setModelMarkers(model, markersOwner, []);
-        } catch {
-          // 忽略销毁竞态
-        }
+      } else {
+        editorApi.setModelMarkers(model, markersOwner, []);
       }
     });
+    let attachWaiter: monaco.IDisposable | undefined;
     listener.set(model.uri.toString(), {
       dispose: () => {
         changeSubscription.dispose();
         visibleSubscription.dispose();
         clearTimeout(timer);
+        attachWaiter?.dispose();
       },
     });
-    void doValidation(model);
+    // 初始验证：reloadLanguageTools 注册时 editor 可能尚未 setModel（model 未 attach），
+    // 直接 doValidation 会被 isAttachedToEditor 早退且 onDidChangeAttached 不再触发
+    // （attach 发生在订阅前），导致初始诊断永久丢失。未 attach 时挂一次性等待。
+    if (model.isAttachedToEditor()) {
+      doValidation(model);
+    } else {
+      attachWaiter = model.onDidChangeAttached(() => {
+        attachWaiter?.dispose();
+        if (model.isAttachedToEditor() && listener.has(model.uri.toString())) {
+          doValidation(model);
+        }
+      });
+    }
   }
 
   async function doValidation(model: monaco.editor.ITextModel) {
-    if (model.isDisposed()) return;
-    if (!model.isAttachedToEditor()) return;
+    if (model.isDisposed()) {
+      return;
+    }
+    if (!model.isAttachedToEditor()) {
+      return;
+    }
     const languageService = await worker.withSyncedResources(getSyncUris());
-    // await 之后 model 可能已被销毁（文件切换 / watchEffect 清理）
-    if (model.isDisposed()) return;
+    // 防护：await 之后 model 可能已被销毁（文件切换 / watchEffect 清理）
+    if (model.isDisposed()) {
+      return;
+    }
     const token = createTokenForModelChange(model);
     try {
       const diagnostics = await languageService.getDiagnostics(
@@ -195,7 +177,11 @@ export function activateMarkersSafe(
       if (token.token.isCancellationRequested || model.isDisposed()) {
         return;
       }
-      const result = (diagnostics ?? []).map(toMarkerData);
+      const result = (diagnostics ?? []).map((error: Parameters<typeof toMarkerData>[0]) => {
+        const marker = toMarkerData(error);
+        markers.set(marker, error);
+        return marker;
+      });
       try {
         editorApi.setModelMarkers(model, markersOwner, result);
       } catch {
@@ -247,15 +233,25 @@ export function activateAutoInsertionSafe(
   }
 
   function hostingAutoInsertion(model: monaco.editor.ITextModel) {
-    if (!languages.includes(model.getLanguageId?.() ?? (model as any).getModeId?.())) {
+    if (
+      !languages.includes(
+        model.getLanguageId?.() ?? (model as never as { getModeId?: () => string }).getModeId?.()
+      )
+    ) {
       return;
     }
     listener.set(
       model,
       model.onDidChangeContent((e) => {
-        if (model.isDisposed()) return;
-        if (!model.isAttachedToEditor()) return;
-        if (e.changes.length === 0 || e.isUndoing || e.isRedoing) return;
+        if (model.isDisposed()) {
+          return;
+        }
+        if (!model.isAttachedToEditor()) {
+          return;
+        }
+        if (e.changes.length === 0 || e.isUndoing || e.isRedoing) {
+          return;
+        }
         const lastChange = e.changes[e.changes.length - 1];
         doAutoInsert(model, lastChange);
       })
@@ -266,17 +262,34 @@ export function activateAutoInsertionSafe(
     model: monaco.editor.ITextModel,
     lastChange: monaco.editor.IModelContentChange
   ) {
-    if (timeout) clearTimeout(timeout);
+    if (timeout) {
+      clearTimeout(timeout);
+      timeout = undefined;
+    }
     const version = model.getVersionId();
     timeout = setTimeout(() => {
       void (async () => {
-        // 定时器唤醒后 model 可能已被销毁
-        if (model.isDisposed() || model.getVersionId() !== version) return;
+        // 防护：定时器唤醒后 model 可能已被销毁
+        if (model.isDisposed() || model.getVersionId() !== version) {
+          return;
+        }
         try {
           const languageService = await worker.withSyncedResources(getSyncUris());
-          if (model.isDisposed() || model.getVersionId() !== version) return;
+          if (model.isDisposed() || model.getVersionId() !== version) {
+            return;
+          }
           const token = createTokenForModelChange(model);
-          let edit: string | LspEdit | undefined | null;
+          let edit:
+            | string
+            | {
+                newText: string;
+                range: {
+                  start: { line: number; character: number };
+                  end: { line: number; character: number };
+                };
+              }
+            | undefined
+            | null;
           try {
             edit = await languageService.getAutoInsertSnippet(
               getRequestId(token.token, languageService),
@@ -294,12 +307,17 @@ export function activateAutoInsertionSafe(
           } finally {
             token.dispose();
           }
-          if (token.token.isCancellationRequested || model.isDisposed()) return;
+          if (token.token.isCancellationRequested || model.isDisposed()) {
+            return;
+          }
           const codeEditor = editorApi.getEditors().find((e) => e.getModel() === model);
           if (codeEditor && edit && model.getVersionId() === version) {
             if (typeof edit === 'string') {
-              // snippetController2 为 monaco 内部贡献 API，无公开类型
-              (codeEditor as any).getContribution('snippetController2')?.insert(edit);
+              (
+                codeEditor as never as {
+                  getContribution: (id: string) => { insert?: (t: string) => void };
+                }
+              ).getContribution('snippetController2');
             } else {
               model.pushEditOperations([], [toTextEdit(edit)], () => []);
             }

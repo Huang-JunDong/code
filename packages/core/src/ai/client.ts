@@ -116,7 +116,7 @@ async function streamOnce(
       signal: controller.signal,
     });
     if (!response.ok) {
-      let detail = '';
+      let detail: string;
       try {
         detail = (await response.text()).slice(0, 300);
       } catch {
@@ -137,7 +137,7 @@ async function streamOnce(
     signal: controller.signal,
   });
   if (!response.ok) {
-    let detail = '';
+    let detail: string;
     try {
       detail = (await response.text()).slice(0, 300);
     } catch {
@@ -151,7 +151,7 @@ async function streamOnce(
 /** 流式对话（带 30s 连接超时、60s 空闲超时、未收到增量时自动重试一次） */
 export async function streamChat(options: AiStreamOptions): Promise<string> {
   let attempt = 0;
-  let gotDelta = false;
+  let gotDelta: boolean;
 
   while (true) {
     gotDelta = false;

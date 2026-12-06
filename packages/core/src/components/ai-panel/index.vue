@@ -28,7 +28,6 @@ const suggestions = [
   '为当前页面添加深色模式切换',
 ];
 
-
 const hasSelection = computed(() => aiSelection.text.length > 0);
 
 const canSend = computed(
@@ -378,12 +377,7 @@ onUnmounted(() => {
 
           <!-- 变更审查：diff 视图 + 逐文件接受/拒绝 -->
           <div v-if="m.changes?.length" class="ai-diff-list">
-            <div
-              v-for="c in m.changes"
-              :key="c.filename"
-              class="ai-diff-card"
-              :class="c.state"
-            >
+            <div v-for="c in m.changes" :key="c.filename" class="ai-diff-card" :class="c.state">
               <div class="ai-diff-head" @click="toggleExpand(c)">
                 <span class="ai-diff-file">{{ c.filename }}</span>
                 <span class="ai-diff-badge" :class="c.isNew ? 'new' : 'mod'">
