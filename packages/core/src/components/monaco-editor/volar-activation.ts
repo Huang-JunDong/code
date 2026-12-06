@@ -156,6 +156,12 @@ export function activateMarkersSafe(
   }
 
   async function doValidation(model: monaco.editor.ITextModel) {
+    // TODO 诊断日志（定位后移除）
+    console.log(
+      '[dv] enter',
+      model.uri.toString().slice(-20),
+      'attached=' + model.isAttachedToEditor()
+    );
     if (model.isDisposed()) {
       return;
     }
@@ -174,6 +180,14 @@ export function activateMarkersSafe(
         model.uri
       );
       token.dispose();
+      // TODO 诊断日志（定位后移除）
+      console.log(
+        '[dv] result',
+        model.uri.toString().slice(-20),
+        'raw=',
+        (diagnostics ?? []).length,
+        'cancelled=' + token.token.isCancellationRequested
+      );
       if (token.token.isCancellationRequested || model.isDisposed()) {
         return;
       }

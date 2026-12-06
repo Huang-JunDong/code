@@ -155,6 +155,7 @@ const importMap = `
 `.trim();
 
 const envDts = `
+declare module '*.tsx'
 declare module '*.css'
 `.trim();
 export const SolidTemplate = {

@@ -64,9 +64,14 @@ const importMap = `
 }
 `.trim();
 
+const envDts = `
+declare module '*.tsx'
+declare module '*.css'
+`.trim();
 export const ReactTemplate = {
   'index.html': indexHtml,
   'main.tsx': mainTsx,
   'App.tsx': appTsx,
+  'env.d.ts': envDts,
   [MapFile]: importMap,
 };

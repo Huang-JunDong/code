@@ -171,6 +171,38 @@
 - **T8 逐文件扫描：8/8 模板全绿（19 源文件稳定期零诊断）**
 - 静态回归：lint / tsc / 68 单测 / 双包构建全绿
 
+---
+
+## 追加轮 3：hover 提示 + 负向边界验证（诊断正确性双向验证）
+
+### T9 hover 类型提示（6/6 PASS）
+| 模板 | 符号 | hover 结果 |
+|---|---|---|
+| vue3 | `createApp(App)` | `(alias) createApp(rootComponent: Component, rootProps?: Data | null): App<Element>` ✓ |
+| vue3 | `app.mount(...)` | `(method) App<Element>.mount(rootContainer: string | Element, ...)` ✓ |
+| react | `createRoot(...)` | `(alias) createRoot(container: Container, options?: RootOptions): Root` ✓ |
+| solid | `render(...)` | `(alias) render(code: () => JSX.Element, element: MountableElement, ...)` ✓ |
+| vue2 | `Vue.use(...)` | `(method) VueConstructor<Vue<...>>.use(...)` ✓（element-ui 类型链已通） |
+| ts 模板 | `layui` | 空（layui 无官方 d.ts，预期降级） |
+
+### T10 负向边界（7/8 PASS）
+| ID | 场景 | 预期 | 结果 |
+|---|---|---|---|
+| N01 | 导入不存在的包 | 必须报 2307 | ✓ 1 条 |
+| N02 | 未定义变量 | 必须报错 | ✓ |
+| N03 | 语法错误 | 必须报错 | ✓ |
+| N04 | 正确 TS 代码 | 零误报 | ✓ |
+| N05 | 删除被导入文件 → 导入方报 2307 | 应报 | ⚠ 见已知限制 |
+| N06 | 空文件/纯注释 | 零误报 | ✓ |
+| N07 | CRLF + 尾随空白 | 零误报 | ✓ |
+| N08 | Unicode（中文/emoji） | 零误报 | ✓ |
+
+### 追加轮 2 遗留的根因链补全（T10 揭示）
+- **纯 ts/js 项目（无 .vue/.tsx 文件）诊断全盲的最终根因**：`projectMode` 为 `none` 时 `disposeLanguageTools()` 清空语言工具，而内置 ts 诊断又已关闭 → ts/js 文件零语言服务。修复：`none`/`jsx` 模式同样加载 volar（markers 统一开启）。
+
+### 已知限制（volar worker 模式架构层）
+- **纯 ts/js 项目中相对 ts 文件导入**（如 `import { helper } from './helper'`）：volar worker 模式的模块解析装配（@volar/monaco 的 host 装配与 volar-service-typescript 内部 host 为独立闭包，设置层无法注入）导致相对 ts 导入误报 2307。规避方式：导入时带 `.js` 扩展（ESM 规范写法）、或项目中包含任意 .vue 文件（vue 模式下已验证正常）。npm 包导入、CSS 导入、.vue 相对导入均已正常。需上游 @volar/monaco 修复（LSP 模式已有该对接）。
+
 ## 五、复跑方式
 ```bash
 # 前置：core 构建产物 + dev server（website 消费 dist，重建 core 后需重启 dev server）

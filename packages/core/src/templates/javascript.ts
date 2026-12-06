@@ -33,8 +33,12 @@ const importMap = `
 }
 `.trim();
 
+const envDts = `
+declare module '*.css'
+`.trim();
 export const JsTemplate = {
   'index.html': indexHtml,
   'index.js': indexJs,
+  'env.d.ts': envDts,
   [MapFile]: importMap,
 };

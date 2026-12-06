@@ -169,6 +169,8 @@ function clearAtaTouchTimers() {
 }
 
 export async function reloadLanguageTools(store: Store, withMarkers = true, isAtaRearm = false) {
+  // TODO 诊断日志（定位后移除）
+  console.log('[rl] reloadLanguageTools markers=' + withMarkers + ' rearm=' + isAtaRearm);
   disposeVue?.();
   if (ataRearmTimer) {
     clearTimeout(ataRearmTimer);
@@ -202,7 +204,12 @@ export async function reloadLanguageTools(store: Store, withMarkers = true, isAt
               !model.isDisposed() &&
               /\.(vue|json|tsx?|mts|cts|[cm]?js|jsx)$/i.test(model.uri.path)
             ) {
-              model.setValue(model.getValue());
+              // 必须产生真实内容变化：monaco 的 setValue 对相同内容会跳过
+              // （versionId 不变 → mirror 版本不变 → 失败解析永不重试）。
+              // 追加换行再恢复：versionId 两次递增、撤销栈不受影响。
+              const v = model.getValue();
+              model.setValue(`${v}\n`);
+              model.setValue(v);
             }
           }
         }, delay)
@@ -220,6 +227,7 @@ export async function reloadLanguageTools(store: Store, withMarkers = true, isAt
       .filter((filename) => VOLAR_SYNC_RE.test(filename))
       .map((filename) => Uri.parse(`file:///${filename}`));
 
+  console.log('[rl] activating markers for', languageId.join(','));
   const disposeMarkers = withMarkers
     ? activateMarkersSafe(worker, languageId, 'vue', getSyncUris, editor as any).dispose
     : () => {};

@@ -224,9 +224,13 @@ onMounted(async () => {
       if (mode === 'vue') {
         store.reloadLanguageTools(true);
       } else if (mode === 'jsx') {
-        store.reloadLanguageTools(false);
+        // jsx 模式同样开启 markers（volar 对 tsx/jsx 的诊断正常工作）
+        store.reloadLanguageTools(true);
       } else {
-        disposeLanguageTools();
+        // 纯 ts/js/html 项目：volar 同样提供 ts/js 的诊断与补全（markers
+        // 列表含 typescript/javascript）。不能清空语言工具，否则这些文件
+        // 会完全没有语言服务（内置 ts 诊断已关闭）。
+        store.reloadLanguageTools(true);
       }
     },
     { immediate: true }

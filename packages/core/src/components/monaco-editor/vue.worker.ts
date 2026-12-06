@@ -92,28 +92,9 @@ const env: LanguageServiceEnvironment = {
   // npm 包声明文件按需从 jsDelivr 拉取（离线时降级为无类型提示，不影响功能运行）。
   // typescript 版本兜底与 worker 内打包的 TS 保持一致：volar sys 读取默认 lib 文件
   // （lib.esnext.full.d.ts 等）走该版本，避免 latest 与本地编译器版本不匹配。
-  fs: (() => {
-    const npmFs = createNpmFileSystem(undefined, (pkgName) =>
-      pkgName === 'typescript' && !dependencies[pkgName] ? '6.0.3' : dependencies[pkgName]
-    );
-    // TODO 诊断日志（定位模块解析后移除）
-    let n = 0;
-    return {
-      stat: async (uri: any) => {
-        const s = String(uri);
-        if (/node_modules/.test(s) && n++ < 60) console.log('[ata] stat', s.slice(0, 120));
-        return npmFs.stat(uri);
-      },
-      readFile: async (uri: any) => {
-        const s = String(uri);
-        const r = await npmFs.readFile(uri);
-        if (/node_modules/.test(s) && n++ < 60)
-          console.log('[ata] readFile', s.slice(0, 120), '→', r ? String(r).length : 'null');
-        return r;
-      },
-      readDirectory: npmFs.readDirectory.bind(npmFs),
-    };
-  })(),
+  fs: createNpmFileSystem(undefined, (pkgName) =>
+    pkgName === 'typescript' && !dependencies[pkgName] ? '6.0.3' : dependencies[pkgName]
+  ),
 };
 
 // ATA 感知 + 源文件感知的 host 修正。
@@ -145,27 +126,17 @@ const ataAwareSetup = ({
     return `${sys.version}:${files.length}:${fp}`;
   };
 
-  // 源文件存在性：worker 模式的 sys 文件注册表不含 mirror 同步的源文件
-  // （模板的 .vue/.ts/.tsx 等），相对导入（如 './App.vue'）解析时
-  // fileExists 查不到会报 TS2307。覆盖为语言脚本感知版。
-  const origFileExists =
-    typeof tsHost.fileExists === 'function' ? tsHost.fileExists.bind(tsHost) : undefined;
-  tsHost.fileExists = (fileName: string) => {
-    const hit = !!language.scripts.get(URI_Ctor.file(fileName));
-    if (hit) return true;
-    return origFileExists ? origFileExists(fileName) : false;
-  };
-  const origReadFile =
-    typeof tsHost.readFile === 'function' ? tsHost.readFile.bind(tsHost) : undefined;
-  tsHost.readFile = (fileName: string) => {
-    const script = language.scripts.get(URI_Ctor.file(fileName)) as
-      | { snapshot?: { getText: (s: number, e: number) => string; getLength: () => number } }
-      | undefined;
-    if (script?.snapshot) {
-      return script.snapshot.getText(0, script.snapshot.getLength());
-    }
-    return origReadFile ? origReadFile(fileName) : undefined;
-  };
+  // 源文件存在性：TS resolution 实际使用的是内层 languageServiceHost 的
+  // fileExists（基于 sys 文件注册表，不含 mirror 同步的源文件），相对导入
+  // （如 './App.vue'）查不到会报 TS2307。覆盖内层为语言脚本感知版。
+  const lh = tsHost.languageServiceHost as Record<string, any> | undefined;
+  if (lh) {
+    const origFileExists = typeof lh.fileExists === 'function' ? lh.fileExists.bind(lh) : undefined;
+    lh.fileExists = (fileName: string) => {
+      if (language.scripts.get(URI_Ctor.file(fileName))) return true;
+      return origFileExists ? origFileExists(fileName) : false;
+    };
+  }
 
   // ATA 死锁缓解：递归预读 import-map 依赖（含类型依赖链）的 package.json 与
   // types 入口，把类型文件尽早写入 volar sys 缓存（触发 version++ 与懒加载）。
@@ -174,7 +145,7 @@ const ataAwareSetup = ({
   // 避免逐层走 latest 解析。若负缓存已形成，由 env.ts 的定时 mirror touch 触发重试。
   const warmed = new Set<string>();
   const warmPkg = async (pkg: string, depth: number) => {
-    if (warmed.has(pkg) || depth > 4 || !sys.readFile) return;
+    if (warmed.has(pkg) || depth > 2 || !sys.readFile) return;
     warmed.add(pkg);
     const base = `/node_modules/${pkg}`;
     try {
