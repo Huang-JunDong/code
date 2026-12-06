@@ -159,8 +159,8 @@ importers:
   packages/website:
     dependencies:
       online-editor:
-        specifier: workspace:*
-        version: link:../core
+        specifier: ^1.2.0
+        version: 1.2.0(@typescript-eslint/types@8.74.0)(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
     devDependencies:
       '@types/node':
         specifier: ^26.6.11
@@ -1741,6 +1741,11 @@ packages:
 
   onigasm@2.2.5:
     resolution: {integrity: sha512-F+th54mPc0l1lp1ZcFMyL/jTs2Tlq4SqIHKIXGZOR/VkHkF9A7Fr5rRr5+ZG/lWeRsyrClLYRq7s/yFQ/XhWCA==}
+
+  online-editor@1.2.0:
+    resolution: {integrity: sha512-bCwy6vtk3XXzZrZIeV6HZXr/DEqQ9xl0Sxq+HF887J1p9jfKgZbaR9Tesyb9FywaDPN6oQATFaROl4Q3cxfuHA==}
+    peerDependencies:
+      vue: ^3.4.0
 
   open@11.0.4:
     resolution: {integrity: sha512-++Zlftm0kVLPmzC06t6epuWmcRMDbI4z5P3NNX979WA/k23+NtSOynEGzsVfZwguKw2mi5umVgnBlJQMwRz4Pg==}
@@ -3856,6 +3861,43 @@ snapshots:
   onigasm@2.2.5:
     dependencies:
       lru-cache: 5.1.1
+
+  online-editor@1.2.0(@typescript-eslint/types@8.74.0)(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      '@babel/standalone': 7.29.17
+      '@volar/jsdelivr': 2.4.32(typescript@6.0.3)
+      '@volar/monaco': 2.4.32(typescript@6.0.3)
+      '@volar/typescript': 2.4.32(typescript@6.0.3)
+      '@vue/compiler-sfc': 3.5.47
+      '@vue/language-core': 3.4.0
+      '@vue/language-service': 3.4.0(typescript@6.0.3)
+      compiler-sfc-browser-vue2: 0.0.5
+      eruda: 3.4.3
+      fflate: 0.8.3
+      hash-sum: 2.0.0
+      hash-wasm: 4.13.0
+      hookable: 6.1.2
+      less: 4.9.1
+      monaco-editor: 0.58.0
+      monaco-editor-textmate: 4.0.0(monaco-editor@0.58.0)(monaco-textmate@3.0.1(onigasm@2.2.5))
+      monaco-languageserver-types: 0.4.1
+      monaco-textmate: 3.0.1(onigasm@2.2.5)
+      monaco-volar: 0.4.0
+      onigasm: 2.2.5
+      path-browserify: 1.0.1
+      sass: 1.108.2
+      sucrase: 3.35.1
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
+      tippy.js: 6.3.7
+      tslib: 2.9.1
+      volar-service-typescript: 0.0.72(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)
+      vscode-uri: 3.1.0
+      vue: 3.5.47(typescript@6.0.3)
+    transitivePeerDependencies:
+      - '@typescript-eslint/types'
+      - '@volar/language-service'
+      - supports-color
+      - typescript
 
   open@11.0.4:
     dependencies:
