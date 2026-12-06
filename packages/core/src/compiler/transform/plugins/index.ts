@@ -7,6 +7,8 @@ import transformSolidPlugin from './transform-solid';
 import transformCssPlugin from './transform-css';
 import transformScssPlugin from './transform-scss';
 import transformLessPlugin from './transform-less';
+import transformJsonPlugin from './transform-json';
+import transformAssetPlugin from './transform-asset';
 import compileModulePlugin from '@/compiler/plugins/module-factory';
 import emitHtmlPlugin from '@/compiler/plugins/emit-html';
 
@@ -27,6 +29,9 @@ export const builtInPlugins = (vueVersion = 3) => [
   transformCssPlugin,
   transformScssPlugin,
   transformLessPlugin,
+  // JSON → ES 模块、SVG → data URL（此前无编译器，导入静默得到空对象）
+  transformJsonPlugin,
+  transformAssetPlugin,
   compileModulePlugin,
   emitHtmlPlugin,
 ];

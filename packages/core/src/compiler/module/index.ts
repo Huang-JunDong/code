@@ -113,6 +113,39 @@ function getFileWithoutExt(filename: string, files: Record<string, File>) {
   return filename;
 }
 
+// 路径形制（相对导入 / src 引用）的统一解析：
+// - `./x`、`../x`、`/x`（绝对路径，vite 项目习惯）→ 基于 importer 所在目录
+//   归一化为 files 的平铺 key，并按 extensions 补全扩展名
+// - bare import（npm 包）返回 null，交由浏览器 import-map 解析
+// - 解析失败（形似路径但文件不存在）也返回 null，由调用方决定报错或保留
+function resolveImportPath(
+  importer: string,
+  source: string,
+  files: Record<string, File>
+): string | null {
+  if (!source.startsWith('./') && !source.startsWith('../') && !source.startsWith('/')) {
+    return null;
+  }
+  const base = importer.includes('/') ? importer.slice(0, importer.lastIndexOf('/')) : '';
+  const joined = source.startsWith('/') ? source.slice(1) : `${base ? base + '/' : ''}${source}`;
+  const stack: string[] = [];
+  for (const seg of joined.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      stack.pop();
+    } else {
+      stack.push(seg);
+    }
+  }
+  let target = stack.join('/');
+  if (!(target in files)) {
+    const withExt = extensions.find((ext) => target + ext in files);
+    if (!withExt) return null;
+    target += withExt;
+  }
+  return target;
+}
+
 function processModule(
   files: Record<string, File>,
   src: string,
@@ -122,6 +155,8 @@ function processModule(
   const links: string[] = [];
 
   filename = getFileWithoutExt(filename, files);
+  // resolveImportPath 的目录基准：归一化后的真实平铺 key（含扩展名）
+  const importer = filename;
 
   const ast = babelParse(src, {
     sourceFilename: filename,
@@ -134,10 +169,9 @@ function processModule(
   const importToIdMap = new Map<string, string>();
 
   function defineImport(node: Node, source: string) {
-    let filename = source.replace(/^\.\/+/, '');
-    filename = getFileWithoutExt(filename, files);
-    if (!(filename in files)) {
-      throw new Error(`File "${filename}" does not exist.`);
+    const filename = resolveImportPath(importer, source, files);
+    if (!filename) {
+      throw new Error(`File "${source}" does not exist.`);
     }
     if (importedFiles.has(filename)) {
       return importToIdMap.get(filename)!;
@@ -163,7 +197,9 @@ function processModule(
     // import * as ok from 'foo' --> ok = __import_foo__
     if (node.type === 'ImportDeclaration') {
       const source = node.source.value;
-      if (source.startsWith('./')) {
+      const isRelative =
+        source.startsWith('./') || source.startsWith('../') || source.startsWith('/');
+      if (isRelative) {
         const importId = defineImport(node, node.source.value);
         for (const spec of node.specifiers) {
           if (spec.type === 'ImportSpecifier') {
@@ -280,13 +316,21 @@ function processModule(
   }
 
   // 4. convert dynamic imports
+  //    目标文件必须加入 importedFiles 递归编译——动态导入不产生 ImportDeclaration，
+  //    此前 __modules__ 中没有对应模块，懒加载拿到 undefined 直接崩；
+  //    目标 key 也要归一化为真实平铺 key（无扩展名 / ../ / 形式此前一律漏掉）
   (walk as any)(ast, {
     enter(node: Node, parent: Node) {
       if (node.type === 'Import' && parent.type === 'CallExpression') {
         const arg = parent.arguments[0];
-        if (arg.type === 'StringLiteral' && arg.value.startsWith('./')) {
-          s.overwrite(node.start!, node.start! + 6, dynamicImportKey);
-          s.overwrite(arg.start!, arg.end!, JSON.stringify(arg.value.replace(/^\.\/+/, '')));
+        if (arg.type === 'StringLiteral') {
+          const resolved = resolveImportPath(importer, arg.value, files);
+          if (resolved) {
+            s.overwrite(node.start!, node.start! + 6, dynamicImportKey);
+            s.overwrite(arg.start!, arg.end!, JSON.stringify(resolved));
+            importedFiles.add(resolved);
+          }
+          // bare import（npm 包 / CDN）保持原生 import()，由浏览器 import-map 解析
         }
       }
     },
@@ -308,7 +352,74 @@ function processHtmlFile(params: {
   const { files, src, filename, modules, styles, links, seen, html } = params;
   const deps: string[] = [];
   let jsCode = '';
-  const result = src
+  // 远端 URL（https、协议相对 //、data/blob）在 srcdoc 中可直接加载，保留原样；
+  // 本地路径的解析基准是入口 html 所在目录，srcdoc 中相对引用一律失效，必须内联
+  const isRemoteRef = (ref: string) =>
+    /^(https?:)?\/\//i.test(ref) || /^(data|blob):/i.test(ref);
+  const compileInto = (target: string) => {
+    const importedFile = files[target];
+    if (seen.has(importedFile)) return;
+    processFile({
+      files,
+      file: importedFile,
+      modules: deps,
+      styles,
+      links,
+      seen,
+      html,
+    });
+  };
+
+  // 0a. <script type="module" src="..."> 引用形式：递归编译目标文件并把产物
+  //     模块前置（deps 先于入口壳上屏），随后移除该 src 标签。
+  //     路径支持 ./x、../x、/src/x（绝对路径）与无扩展名（自动补全）。
+  //     此前仅支持内联 content 形式，src 引用会被静默丢弃导致预览空白。
+  const withoutModuleSrc = src.replace(
+    /<script\b[^>]*type\s*=\s*(?:"module"|'module')[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>\s*<\/script>/gi,
+    (match, q1?: string, q2?: string) => {
+      const ref = q1 ?? q2 ?? '';
+      if (isRemoteRef(ref)) return match;
+      const target = resolveImportPath(filename, ref, files);
+      if (!target) return ''; // 目标不存在：移除引用，交由编辑器诊断提示
+      compileInto(target);
+      return ''; // 引用已被内联模块替代
+    }
+  );
+
+  // 0b. <link rel="stylesheet" href="..."> 指向本地样式文件：递归编译后
+  //     内容经 processFile 进 styles，移除标签（相对 href 在 srcdoc 中无法解析，
+  //     此前被原样保留导致样式静默丢失）。rel/href 属性顺序不限。
+  const withoutLocalLinks = withoutModuleSrc.replace(/<link\b[^>]*>/gi, (match) => {
+    const rel = /rel\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(match);
+    const href = /href\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(match);
+    if (!rel || !href) return match;
+    if (!/stylesheet/i.test(rel[1] ?? rel[2] ?? '')) return match;
+    const ref = href[1] ?? href[2] ?? '';
+    if (isRemoteRef(ref)) return match;
+    const target = resolveImportPath(filename, ref, files);
+    if (!target || !/\.(css|scss|less|sass)$/i.test(target)) return match;
+    compileInto(target);
+    return ''; // 内容已进 styles
+  });
+
+  // 0c. <script src="..."> 经典脚本（非 module）指向本地 js/ts：读编译产物
+  //     内联到原位置，保持经典脚本语义与执行顺序（此前原样保留，srcdoc 中静默失败）
+  const processed = withoutLocalLinks.replace(
+    /<script\b([^>]*)\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')([^>]*)>\s*<\/script>/gi,
+    (match, attrs: string, q1?: string, q2?: string) => {
+      const ref = q1 ?? q2 ?? '';
+      if (isRemoteRef(ref)) return match;
+      if (/type\s*=\s*(?:"module"|'module')/i.test(attrs)) return match; // 0a 已处理
+      const target = resolveImportPath(filename, ref, files);
+      if (!target || !/\.(js|ts|mjs|cjs|jsx|tsx)$/i.test(target)) return match;
+      const importedFile = files[target];
+      if (!seen.has(importedFile)) compileInto(target);
+      // 经典脚本不走 __modules__ 协议，直接内联编译产物（转义闭合标签防提前终止）
+      const code = importedFile.compiled.js || '';
+      return `<script>${code.replace(/<\/script/gi, '<\\/script')}</script>`;
+    }
+  );
+  const result = processed
     .replace(scriptModuleRE, (_, content) => {
       const [code, importedFiles] = processModule(files, content, filename);
       if (importedFiles.size) {

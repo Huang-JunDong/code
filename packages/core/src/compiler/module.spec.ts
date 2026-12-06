@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { compileModulesForPreview } from './module';
+import { transformJSON } from './transform/plugins/transform-json';
+import { transformAsset } from './transform/plugins/transform-asset';
 import { File, type CompilerPluginParams } from './type';
 
 function makeParams(files: Record<string, string>, entry: string): CompilerPluginParams {
@@ -9,11 +11,30 @@ function makeParams(files: Record<string, string>, entry: string): CompilerPlugi
     if (name.endsWith('.vue')) {
       // Vue SFC 编译产物由 transform 插件填充；此处手工模拟已编译产物
       fileMap[name].compiled.js = `const __sfc__ = {};\nexport default __sfc__;`;
+    } else if (/\.(css|scss|less|sass)$/i.test(name)) {
+      // CSS 系列的真实产物：compiled.css 为编译后样式，compiled.js 保持空
+      fileMap[name].compiled.css = code;
     } else {
       fileMap[name].compiled.js = code;
     }
   }
   return { fileMap, result: { errors: [] }, entry, iframe: null as any };
+}
+
+/** JSON/SVG 编译产物由内置插件填充：清空初始值后跑真实 transform 再返回参数 */
+async function makeCompiledParams(
+  files: Record<string, string>,
+  entry: string
+): Promise<CompilerPluginParams> {
+  const params = makeParams(files, entry);
+  for (const file of Object.values(params.fileMap)) {
+    if (file.filename.endsWith('.json') || file.filename.toLowerCase().endsWith('.svg')) {
+      file.compiled.js = '';
+    }
+  }
+  await transformJSON(params);
+  await transformAsset(params);
+  return params;
 }
 
 describe('compileModulesForPreview 模块转换', () => {
@@ -75,5 +96,180 @@ describe('compileModulesForPreview 模块转换', () => {
     );
     const { styles } = await compileModulesForPreview(params);
     expect(styles.join('\n')).toContain('color: red');
+  });
+
+  it('动态 import 的目标模块被递归打包', async () => {
+    const params = makeParams(
+      {
+        'index.html': '<body><script type="module">import "./main.js";</script></body>',
+        'main.js': 'const m = await import("./lazy.js");\nexport default m;',
+        'lazy.js': 'export const tag = "lazy";',
+      },
+      'index.html'
+    );
+    const { modules } = await compileModulesForPreview(params);
+    // 懒加载目标被编译进 __modules__（此前缺失 → 运行时 undefined）
+    expect(modules.find((m) => m.includes('__modules__["lazy.js"]'))).toBeTruthy();
+    const mainModule = modules.find((m) => m.includes('__modules__["main.js"]'))!;
+    expect(mainModule).toContain('__dynamic_import__("lazy.js")');
+  });
+
+  it('动态 import 无扩展名目标被归一化为真实文件 key', async () => {
+    const params = makeParams(
+      {
+        'index.html': '<body><script type="module">import "./main.js";</script></body>',
+        'main.js': 'import("./lazy");',
+        'lazy.ts': 'export const tag = "lazy-ts";',
+      },
+      'index.html'
+    );
+    const { modules } = await compileModulesForPreview(params);
+    expect(modules.find((m) => m.includes('__modules__["lazy.ts"]'))).toBeTruthy();
+    expect(
+      modules.find((m) => m.includes('__modules__["main.js"]'))!
+    ).toContain('__dynamic_import__("lazy.ts")');
+  });
+
+  it('../ 上级路径导入被归一化解析', async () => {
+    const params = makeParams(
+      {
+        'index.html': '<body><script type="module">import "/src/main.js";</script></body>',
+        'src/main.js': 'import { x } from "../utils/util.js";\nexport default x;',
+        'utils/util.js': 'export const x = 1;',
+      },
+      'index.html'
+    );
+    const { modules } = await compileModulesForPreview(params);
+    expect(modules.find((m) => m.includes('__modules__["utils/util.js"]'))).toBeTruthy();
+    expect(modules.find((m) => m.includes('__modules__["src/main.js"]'))).toBeTruthy();
+  });
+
+  it('/ 绝对路径导入被归一化解析', async () => {
+    const params = makeParams(
+      {
+        'index.html': '<body><script type="module">import "./main.js";</script></body>',
+        'main.js': 'import { x } from "/utils/util.js";\nexport default x;',
+        'utils/util.js': 'export const x = 1;',
+      },
+      'index.html'
+    );
+    const { modules } = await compileModulesForPreview(params);
+    expect(modules.find((m) => m.includes('__modules__["utils/util.js"]'))).toBeTruthy();
+  });
+
+  it('JSON 导入编译为数据模块（非空对象）', async () => {
+    const params = await makeCompiledParams(
+      {
+        'index.html': '<body><script type="module">import "./main.js";</script></body>',
+        'main.js': 'import data from "./data.json";\nexport default data;',
+        'data.json': '{"name": "demo", "count": 3}',
+      },
+      'index.html'
+    );
+    const { modules } = await compileModulesForPreview(params);
+    const jsonModule = modules.find((m) => m.includes('__modules__["data.json"]'))!;
+    expect(jsonModule).toContain('"name": "demo"');
+    // export default 经模块转换后为 __module__.default 赋值形态
+    expect(jsonModule).toContain('__module__.default');
+  });
+
+  it('JSON 语法错误进入编译错误列表而非静默空模块', async () => {
+    const params = await makeCompiledParams(
+      {
+        'main.js': 'export default 1;',
+        'data.json': '{invalid}',
+      },
+      'main.js'
+    );
+    // transform 插件的返回值由 Compiler.run 收集进 result.errors；直调时取返回值
+    const errors = await transformJSON(params);
+    expect(errors).toHaveLength(1);
+    expect(errors![0].message).toMatch(/data\.json/);
+    expect(params.fileMap['data.json'].compiled.js).toBe('');
+  });
+
+  it('import-map.json 不被当作数据模块编译', async () => {
+    const params = await makeCompiledParams(
+      {
+        'main.js': 'export default 1;',
+        'import-map.json': '{"imports": {"vue": "https://unpkg.com/vue"}}',
+      },
+      'main.js'
+    );
+    expect(params.fileMap['import-map.json'].compiled.js).toBe('');
+  });
+
+  it('html 入口的 src 引用支持绝对路径与无扩展名', async () => {
+    const params = makeParams(
+      {
+        'index.html': '<body><script type="module" src="/src/main"></script></body>',
+        'src/main.ts': 'export const x = 1;',
+      },
+      'index.html'
+    );
+    const { modules, html } = await compileModulesForPreview(params);
+    expect(modules.find((m) => m.includes('__modules__["src/main.ts"]'))).toBeTruthy();
+    expect(html[0]).not.toContain('<script');
+  });
+
+  it('html 本地样式 link 被内联收集', async () => {
+    const params = makeParams(
+      {
+        'index.html':
+          '<html><head><link rel="stylesheet" href="./style.css"></head><body></body></html>',
+        'style.css': '.box { color: blue; }',
+      },
+      'index.html'
+    );
+    const { styles, html, links } = await compileModulesForPreview(params);
+    expect(styles.join('\n')).toContain('color: blue');
+    expect(html[0]).not.toContain('<link');
+    // 本地文件不走 import-map 的 CDN link 协议
+    expect(links.join('\n')).not.toContain('style.css');
+  });
+
+  it('html 经典脚本 src 被内联到原位置', async () => {
+    const params = makeParams(
+      {
+        'index.html':
+          '<body><script src="./legacy.js"></script><script type="module">import "./main.js";</script></body>',
+        'legacy.js': 'window.__legacy__ = true;',
+        'main.js': 'export default 1;',
+      },
+      'index.html'
+    );
+    const { html } = await compileModulesForPreview(params);
+    expect(html[0]).toContain('<script>window.__legacy__ = true;</script>');
+    expect(html[0]).not.toContain('src="./legacy.js"');
+  });
+
+  it('远端 script/link 引用保留原样', async () => {
+    const params = makeParams(
+      {
+        'index.html':
+          '<head><link rel="stylesheet" href="https://cdn.example.com/a.css"></head>' +
+          '<body><script src="https://cdn.example.com/b.js"></script>' +
+          '<script type="module" src="https://esm.example.com/c.js"></script></body>',
+      },
+      'index.html'
+    );
+    const { html } = await compileModulesForPreview(params);
+    expect(html[0]).toContain('https://cdn.example.com/a.css');
+    expect(html[0]).toContain('https://cdn.example.com/b.js');
+    expect(html[0]).toContain('https://esm.example.com/c.js');
+  });
+
+  it('SVG 导入编译为 data URL 字符串', async () => {
+    const params = await makeCompiledParams(
+      {
+        'main.js': 'import logo from "./logo.svg";\nexport default logo;',
+        'logo.svg': '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+      },
+      'main.js'
+    );
+    const { modules } = await compileModulesForPreview(params);
+    const svgModule = modules.find((m) => m.includes('__modules__["logo.svg"]'))!;
+    expect(svgModule).toContain('data:image/svg+xml');
+    expect(svgModule).toContain('__module__.default');
   });
 });

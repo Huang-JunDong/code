@@ -159,8 +159,8 @@ importers:
   packages/website:
     dependencies:
       online-editor:
-        specifier: ^1.2.2
-        version: 1.2.2(@typescript-eslint/types@8.74.0)(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
+        specifier: ^1.3.0
+        version: 1.3.0(@typescript-eslint/types@8.74.0)(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
     devDependencies:
       '@types/node':
         specifier: ^26.6.11
@@ -1742,8 +1742,8 @@ packages:
   onigasm@2.2.5:
     resolution: {integrity: sha512-F+th54mPc0l1lp1ZcFMyL/jTs2Tlq4SqIHKIXGZOR/VkHkF9A7Fr5rRr5+ZG/lWeRsyrClLYRq7s/yFQ/XhWCA==}
 
-  online-editor@1.2.2:
-    resolution: {integrity: sha512-TepaFaKZsnhxLpydDK65eEgBmCXcQWBZGjtZ1zK8Xre5LOnX37+mhP4TBf9l7EuxiTwo9/SDdslHR8e3pk83pA==}
+  online-editor@1.3.0:
+    resolution: {integrity: sha512-8ntRn35slzaUlvEyhEC2OMnbfjNsenm8k3RkH1SSHlKcdHNNbwCa3kKgN5Cg0xou0WqDeVxDL/M8vzq41jeyMA==}
     peerDependencies:
       vue: ^3.4.0
 
@@ -3862,7 +3862,7 @@ snapshots:
     dependencies:
       lru-cache: 5.1.1
 
-  online-editor@1.2.2(@typescript-eslint/types@8.74.0)(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)):
+  online-editor@1.3.0(@typescript-eslint/types@8.74.0)(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       '@babel/standalone': 7.29.17
       '@volar/jsdelivr': 2.4.32(typescript@6.0.3)

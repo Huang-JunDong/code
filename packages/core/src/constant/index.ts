@@ -6,8 +6,10 @@ export const moduleKey = `__module__`;
 export const nextKey = '__next__';
 export const scriptRE = /<script\b(?:\s[^>]*>|>)([^]*?)<\/script>/gi;
 export const styleRE = /<style\b(?:\s[^>]*>|>)([^]*?)<\/style>/gi;
+// 排除带 src 的标签（含远端 CDN module script，需原样保留交给浏览器加载），
+// 否则空 content 匹配会把 src 引用整体吞掉
 export const scriptModuleRE =
-  /<script\b[^>]*type\s*=\s*(?:"module"|'module')[^>]*>([^]*?)<\/script>/gi;
+  /<script\b(?![^>]*\bsrc\s*=)[^>]*type\s*=\s*(?:"module"|'module')[^>]*>([^]*?)<\/script>/gi;
 export const MapFile = 'import-map.json';
 export const fileTypes = [
   '.html',

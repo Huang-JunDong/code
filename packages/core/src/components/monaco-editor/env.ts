@@ -170,8 +170,6 @@ function clearAtaTouchTimers() {
 }
 
 export async function reloadLanguageTools(store: Store, withMarkers = true, isAtaRearm = false) {
-  // TODO 诊断日志（定位后移除）
-  console.log('[rl] reloadLanguageTools markers=' + withMarkers + ' rearm=' + isAtaRearm);
   disposeVue?.();
   if (ataRearmTimer) {
     clearTimeout(ataRearmTimer);
@@ -228,7 +226,6 @@ export async function reloadLanguageTools(store: Store, withMarkers = true, isAt
       .filter((filename) => VOLAR_SYNC_RE.test(filename))
       .map((filename) => Uri.parse(`file:///${filename}`));
 
-  console.log('[rl] activating markers for', languageId.join(','));
   const disposeMarkers = withMarkers
     ? activateMarkersSafe(worker, languageId, 'vue', getSyncUris, editor as any).dispose
     : () => {};
