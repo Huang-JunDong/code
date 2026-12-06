@@ -3,31 +3,84 @@ import { ref, computed, nextTick, onUnmounted, watch } from 'vue';
 import { aiStore, aiConfig, pushMessage, clearMessages } from '@/ai/store';
 import { getPreset } from '@/ai/providers';
 import { streamChat } from '@/ai/client';
-import { buildSystemPrompt, applyGeneratedFiles } from '@/ai/apply';
-import { parseAiReply } from '@/ai/parse';
+import { buildSystemPrompt, acceptChange, revertChanges } from '@/ai/apply';
+import { parseAiReply, parseMessageSegments } from '@/ai/parse';
+import type { MessageSegment } from '@/ai/parse';
+import { buildChangesFromBlocks } from '@/ai/apply';
+import type { PendingFileChange } from '@/ai/diff';
+import { aiSelection, clearAiSelection } from '@/ai/selection';
+import { estimateTokens, formatTokens } from '@/ai/usage';
 import type { AiChatMessageParam } from '@/ai/client';
 import ConfigModal from './config-modal.vue';
 
 const emit = defineEmits<{ (e: 'close'): void }>();
-function close() {
-  aiStore.panelOpen = false;
-}
 
 const input = ref('');
 const inputEl = ref<HTMLTextAreaElement>();
 const messagesEl = ref<HTMLDivElement>();
+const copiedKey = ref('');
+let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 let abortController: AbortController | null = null;
+
+const suggestions = [
+  '创建一个带计数器的按钮组件',
+  '把页面改成登录表单样式',
+  '为当前页面添加深色模式切换',
+];
+
+
+const hasSelection = computed(() => aiSelection.text.length > 0);
 
 const canSend = computed(
   () => !aiStore.streaming && input.value.trim().length > 0 && aiConfig.baseUrl && aiConfig.model
 );
-const modelLabel = computed(() => `${aiConfig.model || '未配置模型'}`);
+const modelLabel = computed(() => aiConfig.model || '未配置模型');
+const totalUsage = computed(() => formatTokens(aiStore.usage.prompt + aiStore.usage.completion));
+
+function segmentsOf(content: string): MessageSegment[] {
+  return parseMessageSegments(content);
+}
 
 function scrollBottom() {
   nextTick(() => {
     const el = messagesEl.value;
     if (el) el.scrollTop = el.scrollHeight;
   });
+}
+
+function autosize() {
+  const el = inputEl.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+}
+
+async function copyText(text: string, key: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  copiedKey.value = key;
+  if (copiedTimer) clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => (copiedKey.value = ''), 1500);
+}
+
+function clearSelection() {
+  clearAiSelection();
+}
+
+// 选中代码快捷操作：以操作语义发送，自动附带选中上下文
+function quickAction(word: string) {
+  input.value = word;
+  void send();
 }
 
 async function send() {
@@ -38,8 +91,15 @@ async function send() {
     return;
   }
 
+  // 选中代码作为上下文前置
+  let userContent = question;
+  if (aiSelection.text) {
+    userContent = `选中代码（${aiSelection.file}，第 ${aiSelection.lines} 行）：\n\`\`\`\n${aiSelection.text}\n\`\`\`\n\n需求：${question}`;
+  }
+
   input.value = '';
-  pushMessage({ role: 'user', content: question });
+  autosize();
+  pushMessage({ role: 'user', content: userContent });
   scrollBottom();
 
   const assistant = pushMessage({ role: 'assistant', content: '' });
@@ -48,7 +108,6 @@ async function send() {
   aiStore.error = null;
   abortController = new AbortController();
 
-  // 组装消息：系统提示 + 最近 10 条历史 + 本轮问题
   const history: AiChatMessageParam[] = aiStore.messages
     .filter((m) => m !== assistant && m.content)
     .slice(-11, -1)
@@ -57,8 +116,12 @@ async function send() {
   const params: AiChatMessageParam[] = [
     { role: 'system', content: buildSystemPrompt() },
     ...history,
-    { role: 'user', content: question },
+    { role: 'user', content: userContent },
   ];
+
+  // token 用量估算（prompt）
+  const promptText = params.map((m) => m.content).join('\n');
+  aiStore.usage.prompt += estimateTokens(promptText);
 
   try {
     const full = await streamChat({
@@ -75,11 +138,13 @@ async function send() {
     });
 
     assistant.content = full || assistant.content;
-    // 解析代码块并写入项目（预览自动刷新 + 编辑器同步）
+    // token 用量估算（completion）
+    aiStore.usage.completion += estimateTokens(assistant.content);
+
+    // 审查模式：解析代码块 → 构建待确认变更（不直接写入）
     const { blocks } = parseAiReply(assistant.content);
     if (blocks.length) {
-      const { applied } = applyGeneratedFiles(blocks);
-      assistant.appliedFiles = applied;
+      assistant.changes = buildChangesFromBlocks(blocks);
     }
     scrollBottom();
   } catch (error) {
@@ -109,6 +174,55 @@ function onInputKeydown(e: KeyboardEvent) {
   }
 }
 
+function onTextareaInput() {
+  autosize();
+}
+
+function close() {
+  aiStore.panelOpen = false;
+}
+
+// ---------- 变更审查操作 ----------
+function acceptOne(change: PendingFileChange) {
+  acceptChange(change);
+  void nextTick(scrollBottom);
+}
+
+function rejectOne(change: PendingFileChange) {
+  if (change.state === 'pending') change.state = 'rejected';
+}
+
+function acceptAll(changes: PendingFileChange[]) {
+  for (const c of changes) acceptChange(c);
+  void nextTick(scrollBottom);
+}
+
+function rejectAll(changes: PendingFileChange[]) {
+  for (const c of changes) {
+    if (c.state === 'pending') c.state = 'rejected';
+  }
+}
+
+function undoChanges(msg: {
+  changes?: PendingFileChange[];
+  appliedFiles?: string[];
+  reverted?: boolean;
+}) {
+  if (!msg.changes) return;
+  const applied = msg.changes.filter((c) => c.state === 'accepted');
+  if (!applied.length) return;
+  revertChanges(
+    applied.map((c) => ({ filename: c.filename, code: c.oldCode })),
+    msg.changes
+  );
+  msg.reverted = true;
+  msg.appliedFiles = [];
+}
+
+function toggleExpand(change: PendingFileChange) {
+  change.expanded = !change.expanded;
+}
+
 // 面板关闭时清理错误态
 watch(
   () => aiStore.panelOpen,
@@ -116,65 +230,284 @@ watch(
     if (!open) aiStore.error = null;
   }
 );
+
 onUnmounted(() => {
   abortController?.abort();
+  if (copiedTimer) clearTimeout(copiedTimer);
 });
 </script>
 
 <template>
   <aside class="codeplayer-ai-panel" :class="{ open: aiStore.panelOpen }">
     <div class="ai-panel-head">
-      <span class="ai-panel-title">AI 助手</span>
-      <span class="ai-panel-model" :title="aiConfig.baseUrl">{{ modelLabel }}</span>
-      <button class="ai-panel-icon-btn" type="button" title="清空对话" @click="clearMessages()">
-        清空
+      <span class="ai-panel-brand">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">
+          <path
+            d="M12 2l1.8 5.4L19 9l-5.2 1.6L12 16l-1.8-5.4L5 9l5.2-1.6L12 2zm6.5 11l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9.9-2.6z"
+          />
+        </svg>
+        AI 助手
+      </span>
+      <button
+        class="ai-model-pill"
+        type="button"
+        :title="
+          aiStore.usage.prompt + aiStore.usage.completion > 0
+            ? `本次会话约 ${aiStore.usage.prompt + aiStore.usage.completion} tokens`
+            : aiConfig.baseUrl
+        "
+        @click="aiStore.configOpen = true"
+      >
+        {{ modelLabel }}
+        <span v-if="aiStore.usage.prompt + aiStore.usage.completion > 0" class="ai-usage-badge">
+          ≈{{ totalUsage }} tok
+        </span>
+      </button>
+      <span class="ai-head-space" />
+      <button class="ai-head-btn" type="button" title="清空对话" @click="clearMessages()">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+          <path
+            d="M6 7h12l-1 13a1 1 0 0 1-1 .9H8a1 1 0 0 1-1-.9L6 7zm3-4h6l1 2H8l1-2zM5 5h14v2H5V5z"
+          />
+        </svg>
       </button>
       <button
-        class="ai-panel-icon-btn"
+        class="ai-head-btn"
         type="button"
         title="AI 服务配置"
         @click="aiStore.configOpen = true"
       >
-        ⚙ 设置
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+          <path
+            d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7zm7.4-3.5c0-.5 0-1-.1-1.4l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.3-.8L15.2 3h-4l-.4 2.6c-.5.2-1 .5-1.4.8l-2.4-1-2 3.4 2 1.7a7.4 7.4 0 0 0 0 2.9l-2 1.7 2 3.4 2.5-1c.4.4.9.7 1.4.9l.4 2.6h4l.4-2.6c.5-.2 1-.5 1.4-.8l2.4 1 2-3.4-2.1-1.7c.1-.5.2-1 .2-1.4z"
+          />
+        </svg>
       </button>
-      <button class="ai-panel-icon-btn" type="button" title="收起" @click="close">✕</button>
+      <button class="ai-head-btn" type="button" title="收起" @click="close">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+          <path
+            d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7l1.4-1.4 6.3 6.3 6.3-6.3 1.4 1.4z"
+          />
+        </svg>
+      </button>
     </div>
 
     <div ref="messagesEl" class="ai-panel-messages">
-      <div v-if="aiStore.messages.length === 0" class="ai-panel-empty">
-        输入需求描述，AI 将生成或修改项目文件并自动刷新预览。<br />
-        例如：「做一个带计数器的按钮组件」「把主标题改成红色渐变」
+      <div v-if="aiStore.messages.length === 0" class="ai-empty">
+        <div class="ai-empty-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+            <path
+              d="M12 2l1.8 5.4L19 9l-5.2 1.6L12 16l-1.8-5.4L5 9l5.2-1.6L12 2zm6.5 11l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9.9-2.6z"
+            />
+          </svg>
+        </div>
+        <div class="ai-empty-title">AI 助手</div>
+        <div class="ai-empty-desc">
+          描述需求，AI 将生成或修改项目文件并自动刷新预览。<br />
+          发送内容（含代码）将传输至所选模型服务商，请勿包含敏感信息。
+        </div>
+        <div class="ai-suggest-list">
+          <button
+            v-for="tip in suggestions"
+            :key="tip"
+            class="ai-suggest-chip"
+            type="button"
+            @click="
+              input = tip;
+              autosize();
+            "
+          >
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
+              <path d="M12 2l1.8 5.4L19 9l-5.2 1.6L12 16l-1.8-5.4L5 9l5.2-1.6L12 2z" />
+            </svg>
+            {{ tip }}
+          </button>
+        </div>
       </div>
+
       <template v-for="(m, i) in aiStore.messages" :key="i">
-        <div class="ai-msg" :class="m.role">
-          <div class="ai-msg-bubble">{{ m.content }}</div>
-          <div v-if="m.appliedFiles?.length" class="ai-msg-applied">
-            已写入：{{ m.appliedFiles.join('、') }}
+        <div v-if="m.role === 'user'" class="ai-turn-user">
+          <div class="ai-user-bubble">{{ m.content }}</div>
+        </div>
+        <div v-else class="ai-turn-assistant">
+          <div class="ai-assistant-label">
+            <span class="ai-avatar">
+              <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
+                <path d="M12 2l1.8 5.4L19 9l-5.2 1.6L12 16l-1.8-5.4L5 9l5.2-1.6L12 2z" />
+              </svg>
+            </span>
+            <span>AI</span>
+            <span v-if="m.appliedFiles?.length" class="ai-applied">
+              已写入：{{ m.appliedFiles.join('、') }}
+            </span>
+            <button
+              v-if="m.changes?.length && !m.reverted"
+              class="ai-undo-btn"
+              type="button"
+              title="撤销本次 AI 写入的所有变更"
+              @click="undoChanges(m)"
+            >
+              撤销
+            </button>
+            <span v-if="m.reverted" class="ai-reverted-tag">已撤销</span>
+          </div>
+          <div class="ai-assistant-body">
+            <template v-for="(seg, si) in segmentsOf(m.content)" :key="si">
+              <div v-if="seg.type === 'text' && seg.text.trim()" class="ai-seg-text">
+                {{ seg.text }}
+              </div>
+              <div
+                v-if="seg.type === 'code' && (seg.code || seg.filename) && !m.changes?.length"
+                class="ai-code-block"
+                :class="{ streaming: seg.streaming }"
+              >
+                <div class="ai-code-head">
+                  <span class="ai-code-file">{{ seg.filename || seg.lang || '代码' }}</span>
+                  <button
+                    class="ai-code-copy"
+                    type="button"
+                    @click="copyText(seg.code, i + '-' + si)"
+                  >
+                    {{ copiedKey === i + '-' + si ? '已复制' : '复制' }}
+                  </button>
+                </div>
+                <pre class="ai-code-pre"><code>{{ seg.code }}</code></pre>
+              </div>
+            </template>
+          </div>
+
+          <!-- 变更审查：diff 视图 + 逐文件接受/拒绝 -->
+          <div v-if="m.changes?.length" class="ai-diff-list">
+            <div
+              v-for="c in m.changes"
+              :key="c.filename"
+              class="ai-diff-card"
+              :class="c.state"
+            >
+              <div class="ai-diff-head" @click="toggleExpand(c)">
+                <span class="ai-diff-file">{{ c.filename }}</span>
+                <span class="ai-diff-badge" :class="c.isNew ? 'new' : 'mod'">
+                  {{ c.isNew ? '新增' : '修改' }}
+                </span>
+                <span class="ai-diff-stats">
+                  <span class="add">+{{ c.added }}</span>
+                  <span class="del">−{{ c.removed }}</span>
+                </span>
+                <span class="ai-diff-space" />
+                <template v-if="c.state === 'pending'">
+                  <button class="ai-diff-btn accept" type="button" @click.stop="acceptOne(c)">
+                    接受
+                  </button>
+                  <button class="ai-diff-btn reject" type="button" @click.stop="rejectOne(c)">
+                    拒绝
+                  </button>
+                </template>
+                <span v-else class="ai-diff-state" :class="c.state">
+                  {{ c.state === 'accepted' ? '已接受' : '已拒绝' }}
+                </span>
+              </div>
+              <div v-show="c.expanded" class="ai-diff-lines">
+                <div v-for="(l, li) in c.lines" :key="li" class="ai-diff-line" :class="l.type">
+                  <span class="ai-diff-sign">{{
+                    l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '
+                  }}</span>
+                  <span class="ai-diff-text">{{ l.text || ' ' }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="m.changes.some((c) => c.state === 'pending')" class="ai-diff-actions">
+              <button class="ai-diff-all accept" type="button" @click="acceptAll(m.changes)">
+                全部接受
+              </button>
+              <button class="ai-diff-all reject" type="button" @click="rejectAll(m.changes)">
+                全部拒绝
+              </button>
+            </div>
           </div>
         </div>
       </template>
-      <div v-if="aiStore.streaming" class="ai-msg assistant streaming">
-        <div class="ai-msg-bubble streaming-dot">▍</div>
+
+      <div v-if="aiStore.streaming" class="ai-thinking">
+        <span class="ai-thinking-dot" /><span class="ai-thinking-dot" /><span
+          class="ai-thinking-dot"
+        />
+        <span class="ai-thinking-text">正在生成…</span>
       </div>
       <div v-if="aiStore.error" class="ai-panel-error">{{ aiStore.error }}</div>
     </div>
 
     <div class="ai-panel-input">
-      <textarea
-        ref="inputEl"
-        v-model="input"
-        rows="3"
-        placeholder="描述你的需求，Enter 发送，Shift+Enter 换行"
-        @keydown="onInputKeydown"
-      />
-      <div class="ai-panel-input-foot">
-        <span class="ai-panel-hint">密钥仅存本地 · 由所配置的大模型服务直接响应</span>
-        <button v-if="aiStore.streaming" class="ai-send-btn stop" type="button" @click="stop">
-          停止
+      <!-- 选中代码上下文条 -->
+      <div v-if="hasSelection" class="ai-context-bar">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
+          <path
+            d="M8 3H6a3 3 0 0 0-3 3v2h2V6a1 1 0 0 1 1-1h2V3zm8 0h2a3 3 0 0 1 3 3v2h-2V6a1 1 0 0 0-1-1h-2V3zM5 16v2a1 1 0 0 0 1 1h2v2H6a3 3 0 0 1-3-3v-2h2zm14 2v-2h2v2a3 3 0 0 1-3 3h-2v-2h2a1 1 0 0 0 1-1z"
+          />
+        </svg>
+        <span class="ai-context-text" :title="aiSelection.text">
+          已选中 {{ aiSelection.file }}（{{ aiSelection.lines }} 行）
+        </span>
+        <span class="ai-context-actions">
+          <button type="button" title="解释选中代码" @click="quickAction('逐行解释这段代码的作用')">
+            解释
+          </button>
+          <button
+            type="button"
+            title="优化选中代码"
+            @click="quickAction('优化这段代码的性能与可读性')"
+          >
+            优化
+          </button>
+          <button
+            type="button"
+            title="检查并修复选中代码"
+            @click="quickAction('检查并修复这段代码中的问题')"
+          >
+            修复
+          </button>
+        </span>
+        <button class="ai-context-close" type="button" title="清除选中" @click="clearSelection">
+          ✕
         </button>
-        <button v-else class="ai-send-btn" type="button" :disabled="!canSend" @click="send">
-          发送
-        </button>
+      </div>
+      <div class="ai-input-box">
+        <textarea
+          ref="inputEl"
+          v-model="input"
+          rows="1"
+          placeholder="描述你的需求，Enter 发送，Shift+Enter 换行"
+          @keydown="onInputKeydown"
+          @input="onTextareaInput"
+        />
+        <div class="ai-input-actions">
+          <span class="ai-input-model" :title="aiConfig.baseUrl">{{ modelLabel }}</span>
+          <button
+            v-if="aiStore.streaming"
+            class="ai-send-icon stop"
+            type="button"
+            title="停止生成"
+            @click="stop"
+          >
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
+              <rect x="6" y="6" width="12" height="12" rx="2" />
+            </svg>
+          </button>
+          <button
+            v-else
+            class="ai-send-icon"
+            type="button"
+            title="发送"
+            :disabled="!canSend"
+            @click="send"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+              <path d="M12 4l7 7-1.4 1.4L13 7.8V20h-2V7.8L6.4 12.4 5 11l7-7z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="ai-panel-hint">
+        发送内容（含代码）将传输至所选模型服务商 · 密钥仅保存在本地浏览器
       </div>
     </div>
 
@@ -195,55 +528,116 @@ onUnmounted(() => {
   background: var(--codeplayer-float-bgc, #fff);
   color: var(--codeplayer-main-color, #333);
   border-left: 1px solid var(--codeplayer-border-color, #ddd);
-  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.15);
-  transition: right 0.25s ease;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.18);
+  transition: right 0.28s cubic-bezier(0.2, 0.8, 0.3, 1);
   &.open {
     right: 0;
   }
 
-  // 移动端：全宽抽屉，顶部避让工具栏与移动端 tabs，底部避让 iOS 主页指示条
-  @media (max-width: 480px) {
+  // 移动端：全宽抽屉，顶部避让工具栏(36px)与移动端 tabs(40px)，底部避让主页指示条
+  @media (max-width: 768px) {
     width: 100vw;
     right: -100vw;
     top: 76px;
+    z-index: 1600; // 高于移动端文件抽屉(1000)
     &.open {
       right: 0;
     }
+    .ai-panel-head {
+      padding: 10px 12px calc(10px + env(safe-area-inset-top, 0px));
+    }
     .ai-panel-input {
-      padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+      padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+    // 触屏目标 ≥44px
+    .ai-head-btn {
+      width: 34px;
+      height: 34px;
+    }
+    .ai-send-icon {
+      width: 34px;
+      height: 34px;
+    }
+    .ai-panel-hint {
+      display: none; // 小屏隐藏提示节省空间
+    }
+    // diff 行小屏水平滚动
+    .ai-diff-lines {
+      overflow-x: auto;
+    }
+    .ai-diff-line {
+      white-space: pre;
+    }
+    // 建议 chips 触屏目标增大
+    .ai-suggest-chip {
+      padding: 11px 12px;
+    }
+    // 对话气泡最大宽度限制
+    .ai-turn-user .ai-user-bubble {
+      max-width: 92%;
     }
   }
 
   .ai-panel-head {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
+    gap: 6px;
+    padding: 10px 12px;
     border-bottom: 1px solid var(--codeplayer-border-color, #ddd);
-    .ai-panel-title {
+    .ai-panel-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
       font-weight: 600;
       font-size: 13px;
+      svg {
+        color: var(--codeplayer-brand, #1668dc);
+      }
     }
-    .ai-panel-model {
-      flex: 1;
-      font-size: 11px;
+    .ai-model-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: none;
+      border-radius: 999px;
+      background: var(--codeplayer-hover-bgc);
       color: var(--codeplayer-text-secondary, #999);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .ai-panel-icon-btn {
-      border: 1px solid var(--codeplayer-border-color, #ddd);
-      border-radius: 4px;
-      background: transparent;
-      color: var(--codeplayer-text-secondary, #888);
       font-size: 11px;
-      height: 22px;
-      padding: 0 8px;
+      height: 20px;
+      padding: 0 10px;
       cursor: pointer;
+      max-width: 170px;
+      transition:
+        color var(--codeplayer-transition),
+        background-color var(--codeplayer-transition);
       &:hover {
         color: var(--codeplayer-brand, #1668dc);
-        border-color: var(--codeplayer-brand, #1668dc);
+      }
+      .ai-usage-badge {
+        font-size: 10px;
+        opacity: 0.85;
+      }
+    }
+    .ai-head-space {
+      flex: 1;
+    }
+    .ai-head-btn {
+      border: none;
+      background: transparent;
+      color: var(--codeplayer-text-secondary, #999);
+      width: 24px;
+      height: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--codeplayer-radius-sm);
+      cursor: pointer;
+      transition:
+        background-color var(--codeplayer-transition),
+        color var(--codeplayer-transition);
+      &:hover {
+        background-color: var(--codeplayer-hover-bgc);
+        color: var(--codeplayer-main-color, #333);
       }
     }
   }
@@ -251,115 +645,523 @@ onUnmounted(() => {
   .ai-panel-messages {
     flex: 1;
     overflow: auto;
-    padding: 10px;
+    padding: 14px 12px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    .ai-panel-empty {
-      font-size: 12px;
-      line-height: 20px;
-      color: var(--codeplayer-text-secondary, #999);
-      padding: 8px;
+    gap: 16px;
+    scrollbar-width: thin;
+    &::-webkit-scrollbar {
+      width: 6px;
     }
-    .ai-msg {
-      max-width: 92%;
-      &.user {
-        align-self: flex-end;
-        .ai-msg-bubble {
-          background: var(--codeplayer-brand, #1668dc);
-          color: #fff;
-          border-radius: 8px 8px 2px 8px;
-        }
+    &::-webkit-scrollbar-thumb {
+      border-radius: 999px;
+      background: var(--codeplayer-border-color, #ccc);
+    }
+
+    .ai-empty {
+      padding: 22px 10px;
+      text-align: center;
+      .ai-empty-icon {
+        width: 44px;
+        height: 44px;
+        margin: 0 auto 10px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--codeplayer-brand, #1668dc);
+        background: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.1));
       }
-      &.assistant {
-        align-self: flex-start;
-        .ai-msg-bubble {
-          background: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.12));
-          border-radius: 8px 8px 8px 2px;
-          white-space: pre-wrap;
-          word-break: break-word;
-          max-height: 320px;
-          overflow: auto;
-        }
+      .ai-empty-title {
+        font-size: 14px;
+        font-weight: 600;
+        margin-bottom: 5px;
       }
-      .ai-msg-bubble {
-        padding: 8px 10px;
+      .ai-empty-desc {
         font-size: 12px;
         line-height: 18px;
+        color: var(--codeplayer-text-secondary, #999);
+        margin-bottom: 16px;
       }
-      .ai-msg-applied {
-        margin-top: 4px;
+      .ai-suggest-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        .ai-suggest-chip {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          text-align: left;
+          padding: 9px 11px;
+          font-size: 12px;
+          line-height: 16px;
+          border: 1px solid var(--codeplayer-border-color, #ddd);
+          border-radius: var(--codeplayer-radius-md);
+          background: transparent;
+          color: inherit;
+          cursor: pointer;
+          svg {
+            color: var(--codeplayer-brand, #1668dc);
+            flex: none;
+          }
+          transition:
+            border-color var(--codeplayer-transition),
+            background-color var(--codeplayer-transition);
+          &:hover {
+            border-color: var(--codeplayer-brand, #1668dc);
+            background-color: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.08));
+          }
+        }
+      }
+    }
+
+    .ai-turn-user {
+      display: flex;
+      justify-content: flex-end;
+      .ai-user-bubble {
+        max-width: 88%;
+        padding: 8px 12px;
+        font-size: 12.5px;
+        line-height: 18px;
+        border-radius: 12px 12px 3px 12px;
+        background: var(--codeplayer-active-bgc, rgba(127, 127, 127, 0.15));
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+    }
+
+    .ai-turn-assistant {
+      .ai-assistant-label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 6px;
         font-size: 11px;
-        color: var(--codeplayer-brand, #1668dc);
+        color: var(--codeplayer-text-secondary, #999);
+        .ai-avatar {
+          width: 18px;
+          height: 18px;
+          border-radius: 6px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          color: #fff;
+          background: linear-gradient(135deg, var(--codeplayer-brand, #1668dc), #7c3aed);
+        }
+        .ai-applied {
+          margin-left: auto;
+          font-size: 11px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.12));
+          color: var(--codeplayer-success, #52c41a);
+        }
+        .ai-undo-btn {
+          margin-left: auto;
+          border: 1px solid var(--codeplayer-border-color, #ddd);
+          border-radius: var(--codeplayer-radius-sm);
+          background: transparent;
+          color: var(--codeplayer-text-secondary, #999);
+          font-size: 11px;
+          height: 20px;
+          padding: 0 8px;
+          cursor: pointer;
+          transition:
+            color var(--codeplayer-transition),
+            border-color var(--codeplayer-transition);
+          &:hover {
+            color: var(--codeplayer-error-border, #f53f3f);
+            border-color: var(--codeplayer-error-border, #f53f3f);
+          }
+        }
+        .ai-reverted-tag {
+          margin-left: auto;
+          font-size: 11px;
+          color: var(--codeplayer-text-secondary, #999);
+        }
+      }
+      .ai-assistant-body {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        .ai-seg-text {
+          font-size: 12.5px;
+          line-height: 19px;
+          white-space: pre-wrap;
+          word-break: break-word;
+        }
       }
     }
-    .ai-msg-bubble.streaming-dot {
-      animation: ai-blink 0.8s infinite;
-      min-width: 14px;
+
+    .ai-code-block {
+      border: 1px solid var(--codeplayer-border-color, #ddd);
+      border-radius: var(--codeplayer-radius-md);
+      overflow: hidden;
+      &.streaming {
+        border-style: dashed;
+      }
+      .ai-code-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 5px 10px;
+        background: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.08));
+        font-size: 11px;
+        color: var(--codeplayer-text-secondary, #999);
+        .ai-code-file {
+          font-family: Consolas, Monaco, 'Courier New', monospace;
+        }
+        .ai-code-copy {
+          border: none;
+          background: transparent;
+          color: var(--codeplayer-text-secondary, #999);
+          cursor: pointer;
+          font-size: 11px;
+          padding: 1px 4px;
+          border-radius: 3px;
+          transition: color var(--codeplayer-transition);
+          &:hover {
+            color: var(--codeplayer-brand, #1668dc);
+          }
+        }
+      }
+      .ai-code-pre {
+        margin: 0;
+        padding: 9px 11px;
+        overflow: auto;
+        max-height: 240px;
+        background: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.06));
+        font-family: Consolas, Monaco, 'Courier New', monospace;
+        font-size: 11.5px;
+        line-height: 17px;
+        white-space: pre;
+        code {
+          font-family: inherit;
+        }
+      }
     }
+
+    // ---------- 变更审查 diff ----------
+    .ai-diff-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      .ai-diff-card {
+        border: 1px solid var(--codeplayer-border-color, #ddd);
+        border-radius: var(--codeplayer-radius-md);
+        overflow: hidden;
+        &.accepted {
+          border-color: var(--codeplayer-success, #52c41a);
+        }
+        &.rejected {
+          opacity: 0.55;
+        }
+        .ai-diff-head {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding: 6px 9px;
+          background: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.08));
+          cursor: pointer;
+          user-select: none;
+          .ai-diff-file {
+            font-size: 11.5px;
+            font-family: Consolas, Monaco, 'Courier New', monospace;
+          }
+          .ai-diff-badge {
+            font-size: 10px;
+            padding: 0 6px;
+            height: 16px;
+            line-height: 16px;
+            border-radius: 999px;
+            &.new {
+              color: var(--codeplayer-success, #52c41a);
+              background: var(--codeplayer-hover-bgc);
+            }
+            &.mod {
+              color: var(--codeplayer-brand, #1668dc);
+              background: var(--codeplayer-hover-bgc);
+            }
+          }
+          .ai-diff-stats {
+            font-size: 11px;
+            font-family: Consolas, Monaco, monospace;
+            .add {
+              color: var(--codeplayer-success, #52c41a);
+            }
+            .del {
+              color: var(--codeplayer-error-border, #f53f3f);
+            }
+          }
+          .ai-diff-space {
+            flex: 1;
+          }
+          .ai-diff-btn {
+            border: 1px solid var(--codeplayer-border-color, #ccc);
+            border-radius: var(--codeplayer-radius-sm);
+            background: transparent;
+            color: inherit;
+            font-size: 11px;
+            height: 20px;
+            padding: 0 8px;
+            cursor: pointer;
+            transition:
+              background-color var(--codeplayer-transition),
+              color var(--codeplayer-transition),
+              border-color var(--codeplayer-transition);
+          }
+          .ai-diff-btn.accept,
+          .ai-diff-all.accept {
+            &:hover {
+              background: var(--codeplayer-success, #52c41a);
+              border-color: var(--codeplayer-success, #52c41a);
+              color: #fff;
+            }
+          }
+          .ai-diff-btn.reject,
+          .ai-diff-all.reject {
+            &:hover {
+              background: var(--codeplayer-error-border, #f53f3f);
+              border-color: var(--codeplayer-error-border, #f53f3f);
+              color: #fff;
+            }
+          }
+          .ai-diff-state {
+            font-size: 11px;
+            &.accepted {
+              color: var(--codeplayer-success, #52c41a);
+            }
+          }
+        }
+        .ai-diff-lines {
+          max-height: 220px;
+          overflow: auto;
+          background: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.05));
+          font-family: Consolas, Monaco, 'Courier New', monospace;
+          font-size: 11px;
+          line-height: 16px;
+          .ai-diff-line {
+            display: flex;
+            padding: 0 8px;
+            white-space: pre;
+            .ai-diff-sign {
+              width: 12px;
+              flex: none;
+              user-select: none;
+            }
+            .ai-diff-text {
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            &.add {
+              background: rgba(82, 196, 26, 0.12);
+              .ai-diff-sign {
+                color: var(--codeplayer-success, #52c41a);
+              }
+            }
+            &.del {
+              background: rgba(245, 63, 63, 0.12);
+              .ai-diff-sign {
+                color: var(--codeplayer-error-border, #f53f3f);
+              }
+            }
+          }
+        }
+      }
+      .ai-diff-actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        .ai-diff-all {
+          border: 1px solid var(--codeplayer-border-color, #ccc);
+          border-radius: var(--codeplayer-radius-sm);
+          background: transparent;
+          color: inherit;
+          font-size: 11px;
+          height: 22px;
+          padding: 0 10px;
+          cursor: pointer;
+        }
+      }
+    }
+
+    .ai-thinking {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--codeplayer-text-secondary, #999);
+      .ai-thinking-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--codeplayer-text-secondary, #999);
+        animation: cp-think 1.1s infinite ease-in-out;
+        &:nth-child(2) {
+          animation-delay: 0.15s;
+        }
+        &:nth-child(3) {
+          animation-delay: 0.3s;
+        }
+      }
+    }
+    @keyframes cp-think {
+      0%,
+      80%,
+      100% {
+        opacity: 0.25;
+        transform: translateY(0);
+      }
+      40% {
+        opacity: 1;
+        transform: translateY(-2px);
+      }
+    }
+
     .ai-panel-error {
       font-size: 12px;
-      color: var(--codeplayer-error-text, #ffbbbb);
-      background: var(--codeplayer-error-bgc, #2b1a1d);
-      border: 1px solid var(--codeplayer-error-border, #f53f3f);
-      border-radius: 4px;
-      padding: 6px 8px;
+      color: var(--codeplayer-error-text, #cf1322);
+      background: var(--codeplayer-error-bgc, #fff1f0);
+      border: 1px solid var(--codeplayer-error-border, #ffa39e);
+      border-radius: var(--codeplayer-radius-md);
+      padding: 7px 9px;
       white-space: pre-wrap;
       word-break: break-all;
     }
   }
 
-  .ai-panel-input {
-    border-top: 1px solid var(--codeplayer-border-color, #ddd);
-    padding: 8px;
-    textarea {
-      width: 100%;
-      box-sizing: border-box;
-      resize: none;
-      border: 1px solid var(--codeplayer-border-color, #ccc);
-      border-radius: 4px;
-      background: transparent;
-      color: inherit;
-      font-size: 12px;
-      line-height: 18px;
-      padding: 6px 8px;
-      outline: none;
-      &:focus {
-        border-color: var(--codeplayer-brand, #1668dc);
+  // ---------- 选中代码上下文条 ----------
+  .ai-context-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 5px 8px;
+    border: 1px dashed var(--codeplayer-brand, #1668dc);
+    border-radius: var(--codeplayer-radius-md);
+    background: var(--codeplayer-hover-bgc, rgba(22, 104, 220, 0.06));
+    font-size: 11px;
+    svg {
+      color: var(--codeplayer-brand, #1668dc);
+      flex: none;
+    }
+    .ai-context-text {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--codeplayer-main-color, #333);
+    }
+    .ai-context-actions {
+      display: flex;
+      gap: 4px;
+      button {
+        border: 1px solid var(--codeplayer-border-color, #ccc);
+        border-radius: var(--codeplayer-radius-sm);
+        background: transparent;
+        color: var(--codeplayer-text-secondary, #888);
+        font-size: 11px;
+        height: 20px;
+        padding: 0 7px;
+        cursor: pointer;
+        transition:
+          background-color var(--codeplayer-transition),
+          color var(--codeplayer-transition),
+          border-color var(--codeplayer-transition);
+        &:hover {
+          color: var(--codeplayer-brand, #1668dc);
+          border-color: var(--codeplayer-brand, #1668dc);
+        }
       }
     }
-    .ai-panel-input-foot {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-top: 6px;
-      .ai-panel-hint {
-        font-size: 10px;
-        color: var(--codeplayer-text-secondary, #999);
-      }
-      .ai-send-btn {
-        height: 26px;
-        padding: 0 16px;
-        border: none;
-        border-radius: 4px;
-        background: var(--codeplayer-brand, #1668dc);
-        color: #fff;
-        cursor: pointer;
-        font-size: 12px;
-        &:disabled {
-          opacity: 0.4;
-          cursor: not-allowed;
-        }
-        &.stop {
-          background: var(--codeplayer-error-border, #f53f3f);
-        }
-      }
+    .ai-context-close {
+      border: none;
+      background: transparent;
+      color: var(--codeplayer-text-secondary, #999);
+      cursor: pointer;
+      font-size: 11px;
+      padding: 2px;
     }
   }
-}
-@keyframes ai-blink {
-  50% {
-    opacity: 0.2;
+
+  // ---------- 输入区 ----------
+  .ai-panel-input {
+    border-top: 1px solid var(--codeplayer-border-color, #ddd);
+    padding: 10px;
+    .ai-input-box {
+      border: 1px solid var(--codeplayer-border-color, #ccc);
+      border-radius: var(--codeplayer-radius-lg);
+      transition:
+        border-color var(--codeplayer-transition),
+        box-shadow var(--codeplayer-transition);
+      &:focus-within {
+        border-color: var(--codeplayer-brand, #1668dc);
+        box-shadow: 0 0 0 3px var(--codeplayer-hover-bgc, rgba(22, 104, 220, 0.1));
+      }
+      textarea {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        resize: none;
+        border: none;
+        outline: none;
+        background: transparent;
+        color: inherit;
+        font-size: 12.5px;
+        line-height: 18px;
+        padding: 10px 12px 4px;
+        min-height: 38px;
+        &::placeholder {
+          color: var(--codeplayer-text-secondary, #999);
+        }
+      }
+      .ai-input-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 4px 8px 6px;
+        .ai-input-model {
+          font-size: 10.5px;
+          color: var(--codeplayer-text-secondary, #999);
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          max-width: 140px;
+        }
+        .ai-send-icon {
+          width: 28px;
+          height: 28px;
+          border: none;
+          border-radius: 8px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          background: var(--codeplayer-brand, #1668dc);
+          color: #fff;
+          cursor: pointer;
+          transition:
+            background-color var(--codeplayer-transition),
+            opacity var(--codeplayer-transition);
+          &:hover:not(:disabled) {
+            background: var(--codeplayer-brand-hover, #1668dc);
+          }
+          &:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+          }
+          &.stop {
+            background: var(--codeplayer-error-border, #f53f3f);
+          }
+        }
+      }
+    }
+    .ai-panel-hint {
+      margin-top: 6px;
+      font-size: 10.5px;
+      color: var(--codeplayer-text-secondary, #999);
+      text-align: center;
+    }
   }
 }
 </style>

@@ -3,7 +3,8 @@ import { parseAiReply, isValidTargetFilename } from './parse';
 
 describe('parseAiReply 代码块解析', () => {
   it('解析「```lang:文件名」形式的代码块', () => {
-    const reply = '修改主标题颜色。\n\n```html:index.html\n<!DOCTYPE html>\n<html></html>\n```\n完成。';
+    const reply =
+      '修改主标题颜色。\n\n```html:index.html\n<!DOCTYPE html>\n<html></html>\n```\n完成。';
     const { text, blocks } = parseAiReply(reply);
     expect(blocks).toHaveLength(1);
     expect(blocks[0]).toMatchObject({ lang: 'html', filename: 'index.html' });

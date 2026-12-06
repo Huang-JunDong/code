@@ -2,7 +2,6 @@
 import { onMounted, ref, watch } from 'vue';
 import tippy from 'tippy.js';
 import type { Instance, Props } from 'tippy.js';
-import { TooltipText } from '@/constant';
 import { store } from '@/store';
 import { aiStore } from '@/ai/store';
 

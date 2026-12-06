@@ -1,4 +1,5 @@
 // AI 聊天流式客户端：OpenAI 兼容（含各家兼容模式）与 Anthropic 两种协议
+// 可靠性：连接/响应 30s 超时、流式空闲 60s 超时、未收到任何增量时自动重试一次
 import type { AiApiKind } from './providers';
 
 export interface AiChatMessageParam {
@@ -17,11 +18,19 @@ export interface AiStreamOptions {
   onDelta: (text: string) => void;
 }
 
-// SSE 逐行解析：从 fetch 流中提取增量文本并累计完整回复
+const CONNECT_TIMEOUT = 30000;
+const IDLE_TIMEOUT = 60000;
+
+export interface AiStreamCallbacks {
+  onDelta: (text: string) => void;
+  /** 空闲计时器刷新（流式期间有数据到达时调用） */
+  onActivity: () => void;
+}
+
 async function readSseStream(
   response: Response,
-  signal: AbortSignal,
-  onDelta: (text: string) => void,
+  controller: AbortController,
+  callbacks: AiStreamCallbacks,
   extract: (data: string) => string | null
 ): Promise<string> {
   const reader = response.body!.getReader();
@@ -30,12 +39,15 @@ async function readSseStream(
   let full = '';
 
   while (true) {
-    if (signal.aborted) {
+    if (controller.signal.aborted) {
       reader.cancel().catch(() => {});
-      throw new DOMException('已中止', 'AbortError');
+      throw controller.signal.reason instanceof Error
+        ? controller.signal.reason
+        : new DOMException('已中止', 'AbortError');
     }
     const { done, value } = await reader.read();
     if (done) break;
+    callbacks.onActivity();
     buffer += decoder.decode(value, { stream: true });
 
     const lines = buffer.split('\n');
@@ -49,7 +61,7 @@ async function readSseStream(
         const text = extract(data);
         if (text) {
           full += text;
-          onDelta(text);
+          callbacks.onDelta(text);
         }
       } catch {
         // 非法 JSON 片段忽略
@@ -59,37 +71,23 @@ async function readSseStream(
   return full;
 }
 
-async function requestOrThrow(
-  url: string,
-  init: RequestInit,
-  signal: AbortSignal
-): Promise<Response> {
-  const response = await fetch(url, { ...init, signal });
-  if (!response.ok) {
-    let detail = '';
-    try {
-      const text = await response.text();
-      try {
-        const json = JSON.parse(text);
-        detail = json?.error?.message || json?.message || text;
-      } catch {
-        detail = text;
-      }
-    } catch {
-      // ignore
-    }
-    throw new Error(
-      `请求失败（${response.status}）：${detail.slice(0, 300) || response.statusText}`
-    );
-  }
-  return response;
+function timeoutError(): Error {
+  const e = new Error('连接超时（30 秒无响应）');
+  e.name = 'TimeoutError';
+  return e;
 }
 
-/** 流式对话：返回完整回复文本 */
-export async function streamChat(options: AiStreamOptions): Promise<string> {
-  const { api, baseUrl, apiKey, model, messages, signal, onDelta } = options;
+/** 单次尝试：连接超时由 controller 触发，流式空闲由 idleTimer 触发 */
+async function streamOnce(
+  options: AiStreamOptions,
+  controller: AbortController,
+  callbacks: AiStreamCallbacks
+): Promise<string> {
+  const { api, baseUrl, apiKey, model, messages } = options;
   const base = baseUrl.replace(/\/+$/, '');
+  const signal = controller.signal;
 
+  void signal; // signal 已通过 controller.signal 传递给 fetch
   const extractOpenai = (data: string): string | null => {
     const json = JSON.parse(data);
     return json?.choices?.[0]?.delta?.content ?? null;
@@ -101,42 +99,99 @@ export async function streamChat(options: AiStreamOptions): Promise<string> {
   };
 
   if (api === 'anthropic') {
-    // Anthropic：system 独立字段 + 浏览器直连专用头
     const system = messages
       .filter((m) => m.role === 'system')
       .map((m) => m.content)
       .join('\n');
     const chat = messages.filter((m) => m.role !== 'system');
-    const response = await requestOrThrow(
-      `${base}/messages`,
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-          // 允许浏览器直连（官方提供的开关头）
-          'anthropic-dangerous-direct-browser-access': 'true',
-        },
-        body: JSON.stringify({ model, system, messages: chat, max_tokens: 8192, stream: true }),
-      },
-      signal
-    );
-    return readSseStream(response, signal, onDelta, extractAnthropic);
-  }
-
-  // OpenAI 兼容（OpenAI / DeepSeek / Moonshot / GLM / Qwen / 自定义网关）
-  const response = await requestOrThrow(
-    `${base}/chat/completions`,
-    {
+    const response = await fetch(`${base}/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${apiKey}`,
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
       },
-      body: JSON.stringify({ model, messages, stream: true }),
+      body: JSON.stringify({ model, system, messages: chat, max_tokens: 8192, stream: true }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      let detail = '';
+      try {
+        detail = (await response.text()).slice(0, 300);
+      } catch {
+        detail = response.statusText;
+      }
+      throw new Error(`请求失败（${response.status}）：${detail || response.statusText}`);
+    }
+    return readSseStream(response, controller, callbacks, extractAnthropic);
+  }
+
+  const response = await fetch(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${apiKey}`,
     },
-    signal
-  );
-  return readSseStream(response, signal, onDelta, extractOpenai);
+    body: JSON.stringify({ model, messages, stream: true }),
+    signal: controller.signal,
+  });
+  if (!response.ok) {
+    let detail = '';
+    try {
+      detail = (await response.text()).slice(0, 300);
+    } catch {
+      detail = response.statusText;
+    }
+    throw new Error(`请求失败（${response.status}）：${detail || response.statusText}`);
+  }
+  return readSseStream(response, controller, callbacks, extractOpenai);
+}
+
+/** 流式对话（带 30s 连接超时、60s 空闲超时、未收到增量时自动重试一次） */
+export async function streamChat(options: AiStreamOptions): Promise<string> {
+  let attempt = 0;
+  let gotDelta = false;
+
+  while (true) {
+    gotDelta = false;
+    const controller = new AbortController();
+    const relayAbort = () => controller.abort();
+    options.signal.addEventListener('abort', relayAbort, { once: true });
+
+    const connectTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      controller.abort(timeoutError());
+    }, CONNECT_TIMEOUT);
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const callbacks: AiStreamCallbacks = {
+      onDelta: (text) => {
+        gotDelta = true;
+        options.onDelta(text);
+      },
+      onActivity: () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          const e = new Error('响应中断（60 秒无数据）');
+          e.name = 'TimeoutError';
+          controller.abort(e);
+        }, IDLE_TIMEOUT);
+      },
+    };
+
+    try {
+      return await streamOnce(options, controller, callbacks);
+    } catch (error) {
+      // 用户主动中止：直接抛出
+      if (options.signal.aborted) throw error;
+      // 未收到任何增量内容时不计入失败，允许自动重试一次（避免部分内容重复写入）
+      if (gotDelta || attempt >= 1) throw error;
+      attempt++;
+      continue;
+    } finally {
+      options.signal.removeEventListener('abort', relayAbort);
+      if (connectTimer) clearTimeout(connectTimer);
+      if (idleTimer) clearTimeout(idleTimer);
+    }
+  }
 }

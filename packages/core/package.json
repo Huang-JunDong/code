@@ -76,6 +76,7 @@
     "eruda": "^3.4.3",
     "fflate": "^0.8.3",
     "hash-sum": "^2.0.0",
+    "hash-wasm": "^4.13.0",
     "hookable": "^6.1.2",
     "less": "^4.9.1",
     "monaco-editor": "~0.58.0",

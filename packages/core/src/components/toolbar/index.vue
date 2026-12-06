@@ -110,4 +110,14 @@ const toggleMobileFileBar = () => {
     }
   }
 }
+@media (max-width: 768px) {
+  .toolbar-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .mobile-menu-btn {
+    width: 34px;
+    height: 34px;
+  }
+}
 </style>

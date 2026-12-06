@@ -1,0 +1,184 @@
+/**
+ * 企业级视觉精修层
+ * 统一圆角 / 动效 / 交互态 / 焦点可达性；依赖 variable.less 的语义 CSS 变量。
+ * 规则：只做视觉层覆盖，不改变组件行为与布局逻辑。
+ */
+
+// ---------- 工具栏 ----------
+.codeplayer-toolbar {
+  padding: 0 8px;
+  .toolbar-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--codeplayer-radius-md);
+    transition:
+      background-color var(--codeplayer-transition),
+      color var(--codeplayer-transition);
+    &:hover {
+      background-color: var(--codeplayer-icon-hover-bgc);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--codeplayer-brand);
+      outline-offset: 1px;
+    }
+  }
+  .mobile-menu-btn {
+    border-radius: var(--codeplayer-radius-md);
+    transition:
+      background-color var(--codeplayer-transition),
+      color var(--codeplayer-transition);
+  }
+  .vertical-divider {
+    opacity: 0.6;
+  }
+}
+
+// ---------- 文件栏 ----------
+.codeplayer-files-container {
+  .files-container {
+    .files-head {
+      .files-head-left {
+        font-weight: 600;
+        letter-spacing: 0.2px;
+      }
+      .files-head-right {
+        .operate-btn {
+          border-radius: var(--codeplayer-radius-sm);
+          transition:
+            background-color var(--codeplayer-transition),
+            color var(--codeplayer-transition);
+          &:hover {
+            background-color: var(--codeplayer-icon-hover-bgc);
+          }
+        }
+      }
+    }
+    .file-list .file-item {
+      border-radius: var(--codeplayer-radius-sm);
+      margin: 1px 4px;
+      padding: 4px 6px;
+      width: auto;
+      transition:
+        background-color var(--codeplayer-transition),
+        color var(--codeplayer-transition);
+      &:hover {
+        background-color: var(--codeplayer-hover-bgc);
+      }
+      &.active-file-item {
+        position: relative;
+        background-color: var(--codeplayer-active-file-bgc);
+        &::before {
+          content: '';
+          position: absolute;
+          left: 0;
+          top: 5px;
+          bottom: 5px;
+          width: 2px;
+          border-radius: 1px;
+          background-color: var(--codeplayer-brand);
+        }
+      }
+    }
+  }
+}
+
+// ---------- 编辑器悬浮工具条（格式化/复制）----------
+.codeplayer-monaco-editor-outer .code-tools {
+  right: 8px;
+  top: 8px;
+  border-radius: var(--codeplayer-radius-md);
+  overflow: hidden;
+  box-shadow: @shadow-1-down;
+  :deep(.toolbar-icon) {
+    width: 26px;
+    height: 26px;
+    border-radius: 0;
+    background-color: var(--codeplayer-float-bgc);
+    &:first-child {
+      border-radius: var(--codeplayer-radius-md) 0 0 var(--codeplayer-radius-md);
+    }
+    &:last-child {
+      border-radius: 0 var(--codeplayer-radius-md) var(--codeplayer-radius-md) 0;
+    }
+  }
+}
+
+// ---------- 错误浮层 ----------
+.codeplayer-error-overlay {
+  border-top-left-radius: var(--codeplayer-radius-md);
+  border-top-right-radius: var(--codeplayer-radius-md);
+  animation: cp-overlay-in var(--codeplayer-transition) ease-out;
+  .codeplayer-error-header .codeplayer-error-title {
+    font-weight: 600;
+  }
+}
+@keyframes cp-overlay-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+// ---------- 对话框 ----------
+.codeplayer-dialog-mask .codeplayer-dialog {
+  border-radius: var(--codeplayer-radius-lg);
+  box-shadow: @shadow-3-down;
+  animation: cp-dialog-in 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
+  .codeplayer-dialog-title {
+    font-weight: 600;
+  }
+  .codeplayer-dialog-button-cancel,
+  .codeplayer-dialog-button-confirm {
+    border-radius: var(--codeplayer-radius-md);
+    transition:
+      background-color var(--codeplayer-transition),
+      color var(--codeplayer-transition),
+      border-color var(--codeplayer-transition);
+  }
+  .codeplayer-dialog-button-cancel {
+    background: transparent;
+    color: var(--codeplayer-main-color);
+    &:hover {
+      background-color: var(--codeplayer-hover-bgc);
+    }
+  }
+  .codeplayer-dialog-button-confirm {
+    background: var(--codeplayer-brand);
+    color: #fff;
+    &:hover {
+      background: var(--codeplayer-brand-hover);
+    }
+    &:active {
+      background: var(--codeplayer-brand-active);
+    }
+  }
+}
+@keyframes cp-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+// ---------- 全局消息（toast）----------
+.codeplayer-message {
+  border-radius: var(--codeplayer-radius-md);
+  box-shadow: @shadow-2-down;
+  animation: cp-message-in 0.22s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+@keyframes cp-message-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

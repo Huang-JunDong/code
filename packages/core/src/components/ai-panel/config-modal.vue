@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, computed } from 'vue';
+import { reactive, computed } from 'vue';
 import { getPreset } from '@/ai/providers';
 import { aiConfig, applyProviderPreset } from '@/ai/store';
 import type { AiProviderPreset } from '@/ai/providers';
@@ -11,6 +11,7 @@ const form = reactive({
   baseUrl: aiConfig.baseUrl,
   apiKey: aiConfig.apiKey,
   model: aiConfig.model,
+  rememberKey: aiConfig.rememberKey,
 });
 
 const currentPreset = computed<AiProviderPreset>(() => getPreset(form.providerId));
@@ -28,6 +29,7 @@ function save() {
   aiConfig.baseUrl = form.baseUrl.trim();
   aiConfig.apiKey = form.apiKey.trim();
   aiConfig.model = form.model.trim();
+  aiConfig.rememberKey = form.rememberKey;
   emit('close');
 }
 </script>
@@ -59,6 +61,10 @@ function save() {
         <label class="ai-field">
           <span>API Key</span>
           <input v-model="form.apiKey" type="password" placeholder="仅保存在本地浏览器" />
+          <label class="ai-key-remember">
+            <input v-model="form.rememberKey" type="checkbox" />
+            记住密钥（关闭后仅本会话有效，刷新需重新输入）
+          </label>
         </label>
         <label class="ai-field">
           <span>模型</span>
@@ -74,7 +80,10 @@ function save() {
           </datalist>
         </label>
         <p v-if="currentPreset.note" class="ai-field-note">{{ currentPreset.note }}</p>
-        <p class="ai-field-note">密钥仅保存在本地浏览器 localStorage，不会上传到任何第三方服务。</p>
+        <p class="ai-field-note">
+          密钥仅保存在本地浏览器，不会上传到任何第三方服务。
+          对话与代码内容将直接发送至所选模型服务商，请勿包含敏感信息。
+        </p>
       </div>
       <div class="ai-config-foot">
         <button class="ai-config-btn" type="button" @click="emit('close')">取消</button>
@@ -143,6 +152,16 @@ function save() {
         &:focus {
           border-color: var(--codeplayer-brand, #1668dc);
         }
+      }
+    }
+    .ai-key-remember {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--codeplayer-text-secondary, #888);
+      input {
+        accent-color: var(--codeplayer-brand, #1668dc);
       }
     }
     .ai-field-note {

@@ -1,13 +1,39 @@
 // AI 生成结果写入：更新文件存储 + 同步 Monaco 模型 + 触发预览刷新
 // 完全复用现有架构（store.files → 编译管线 → srcdoc 预览），不引入新渲染通道
+// 变更审查模式：AI 产物先以 pending diff 呈现，逐文件接受后才落盘，且保留撤销快照
 import { editor, Uri } from 'monaco-editor';
 import { store } from '@/store';
 import { File } from '@/compiler';
 import { isValidTargetFilename, type ParsedCodeBlock } from './parse';
+import { buildPendingChange, type PendingFileChange } from './diff';
 
 export interface ApplyResult {
   applied: string[];
   rejected: { filename: string; reason: string }[];
+}
+
+/** 同步 Monaco 模型内容（编辑器视图即时反映写入；新文件由 env 的 watchEffect 建模） */
+export function syncMonacoModel(filename: string) {
+  const model = editor.getModel(Uri.parse(`file:///${filename}`));
+  const code = store.files[filename]?.code ?? '';
+  if (model) {
+    if (model.getValue() !== code) model.setValue(code);
+  }
+}
+
+function writeCode(filename: string, code: string) {
+  const existing = store.files[filename];
+  if (existing) {
+    existing.code = code;
+  } else {
+    store.files[filename] = new File(filename, code);
+  }
+  syncMonacoModel(filename);
+}
+
+/** 触发预览刷新（现有机制：工具栏刷新按钮同款） */
+export function triggerPreviewRefresh() {
+  store.rerenderID++;
 }
 
 /** 将 AI 生成的文件写入项目（存在则覆盖，不存在则新建） */
@@ -21,49 +47,77 @@ export function applyGeneratedFiles(blocks: ParsedCodeBlock[]): ApplyResult {
       rejected.push({ filename, reason: '文件名不合法' });
       continue;
     }
-    if (filename === 'import-map.json' && !looksLikeImportMap(code)) {
+    if (filename === 'import-map.json' && !/^\s*\{/.test(code)) {
       rejected.push({ filename, reason: 'import-map.json 内容不是合法 JSON' });
       continue;
     }
-
-    const existing = store.files[filename];
-    if (existing) {
-      existing.code = code;
-    } else {
-      store.files[filename] = new File(filename, code);
-    }
+    writeCode(filename, code);
     applied.push(filename);
   }
 
   if (applied.length) {
-    syncMonacoModels(applied);
-    // 触发预览刷新（现有机制：工具栏刷新按钮同款）
-    store.rerenderID++;
-    // 展示最后一个被修改的文件
-    store.activeFile = applied[applied.length - 1];
+    triggerPreviewRefresh();
   }
 
   return { applied, rejected };
 }
 
-function looksLikeImportMap(code: string): boolean {
-  try {
-    const parsed = JSON.parse(code);
-    return parsed && typeof parsed === 'object' && ('imports' in parsed || 'scopes' in parsed);
-  } catch {
-    return false;
+/** 由 AI 回复代码块构建待审查变更（diff 已预计算） */
+export function buildChangesFromBlocks(blocks: ParsedCodeBlock[]): PendingFileChange[] {
+  const changes: PendingFileChange[] = [];
+  const rejected: { filename: string; reason: string }[] = [];
+
+  for (const block of blocks) {
+    const { filename, code } = block;
+    if (!isValidTargetFilename(filename)) {
+      rejected.push({ filename, reason: '文件名不合法' });
+      continue;
+    }
+    if (filename === 'import-map.json') {
+      try {
+        JSON.parse(code);
+      } catch {
+        rejected.push({ filename, reason: 'import-map.json 内容不是合法 JSON' });
+        continue;
+      }
+    }
+    const oldCode = store.files[filename]?.code ?? null;
+    changes.push(buildPendingChange(filename, oldCode, code));
   }
+
+  return changes;
 }
 
-/** 同步 Monaco 模型内容（编辑器视图即时反映 AI 写入；新文件由 env 的 watchEffect 建模） */
-function syncMonacoModels(filenames: string[]) {
-  for (const name of filenames) {
-    const model = editor.getModel(Uri.parse(`file:///${name}`));
-    const code = store.files[name]?.code ?? '';
-    if (model && model.getValue() !== code) {
-      model.setValue(code);
+/** 接受单个待审查变更：写入文件 + 同步编辑器 + 刷新预览，并记录撤销快照 */
+export function acceptChange(change: PendingFileChange): void {
+  if (change.state !== 'pending') return;
+  writeCode(change.filename, change.newCode);
+  change.state = 'accepted';
+  triggerPreviewRefresh();
+}
+
+/** 撤销一组已接受的变更：恢复写入前内容（新建文件则移除） */
+export function revertChanges(
+  prev: { filename: string; code: string | null }[],
+  changes?: PendingFileChange[]
+): void {
+  for (const item of prev) {
+    const model = editor.getModel(Uri.parse(`file:///${item.filename}`));
+    if (item.code === null) {
+      // AI 新建的文件：移除
+      delete store.files[item.filename];
+      model?.dispose();
+    } else {
+      store.files[item.filename].code = item.code;
+      syncMonacoModel(item.filename);
     }
   }
+  if (changes) {
+    for (const c of changes) {
+      if (c.state === 'accepted') c.state = 'pending';
+    }
+  }
+  triggerPreviewRefresh();
 }
 
 /** 构建系统提示词：携带当前项目上下文 */

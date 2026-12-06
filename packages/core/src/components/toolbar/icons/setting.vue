@@ -147,7 +147,6 @@ const initSettingMenu = () => {
         display: inline-block;
         width: 100%;
         border-radius: 3px;
-        background-image: #fff;
         background-size: 400% auto;
         background-repeat: no-repeat;
         position: relative;

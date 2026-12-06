@@ -19,6 +19,7 @@ import { darkPlus, lightPlus } from './themes';
 import { store } from '@/store';
 import { getFileLanguage, getFileExtraName } from '@/compiler';
 import CopyIcon from '@/components/toolbar/icons/copy.vue';
+import { aiSelection } from '@/ai/selection';
 import FormatIcon from '@/components/toolbar/icons/format.vue';
 
 const containerRef = ref<HTMLDivElement>();
@@ -197,6 +198,21 @@ onMounted(async () => {
 
   editorInstance.onDidChangeModelContent(() => {
     store.files[store.activeFile].code = editorInstance.getValue();
+  });
+
+  // 同步选中代码到 AI 面板（选中上下文功能数据源）
+  editorInstance.onDidChangeCursorSelection((e) => {
+    const model = editorInstance.getModel();
+    const sel = e.selection;
+    if (!model || sel.isEmpty()) {
+      aiSelection.text = '';
+      aiSelection.file = '';
+      aiSelection.lines = '';
+      return;
+    }
+    aiSelection.file = store.activeFile;
+    aiSelection.text = model.getValueInRange(sel);
+    aiSelection.lines = `${sel.startLineNumber}-${sel.endLineNumber}`;
   });
 
   let lastMode: 'vue' | 'jsx' | 'none' | null = null;
