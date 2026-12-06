@@ -83,13 +83,15 @@
 }
 
 // ---------- 编辑器悬浮工具条（格式化/复制）----------
+// 注意：本文件是全局样式（非 Vue scoped），不能用 :deep()（Vue scoped 专用
+// 语法，纯 less 管线不转换，浏览器会忽略整条规则）——直接写后裔选择器。
 .codeplayer-monaco-editor-outer .code-tools {
   right: 8px;
   top: 8px;
   border-radius: var(--codeplayer-radius-md);
   overflow: hidden;
   box-shadow: @shadow-1-down;
-  :deep(.toolbar-icon) {
+  .toolbar-icon {
     width: 26px;
     height: 26px;
     border-radius: 0;
