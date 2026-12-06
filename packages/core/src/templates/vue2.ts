@@ -63,9 +63,14 @@ const importMap = `
 }
 `.trim();
 
+const envDts = `
+declare module '*.vue'
+declare module '*.css'
+`.trim();
 export const Vue2Template = {
   'index.html': indexHtml,
   'main.ts': mainTs,
   'App.vue': appVue,
+  'env.d.ts': envDts,
   [MapFile]: importMap,
 };

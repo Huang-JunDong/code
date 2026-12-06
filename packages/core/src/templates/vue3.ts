@@ -52,9 +52,19 @@ const importMap = `
 }
 `.trim();
 
+const envDts = `
+/// <reference types="vite/client" />
+
+declare module '*.vue'
+declare module '*.css'
+declare module '*.less'
+declare module '*.scss'
+`.trim();
+
 export const Vue3Template = {
   'index.html': indexHtml,
   'main.ts': mainTs,
   'App.vue': appVue,
+  'env.d.ts': envDts,
   [MapFile]: importMap,
 };

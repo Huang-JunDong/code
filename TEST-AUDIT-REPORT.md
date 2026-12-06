@@ -149,6 +149,28 @@
 ### 新增回归套件 T7（模板诊断扫描，8 用例）
 每模板加载后 30 秒逐秒轮询错误波浪线（覆盖 ATA 异步窗口）——**8/8 全程零诊断**。
 
+---
+
+## 追加轮 2：全模板全源文件诊断扫描（用户报告 arco 2307 后的深挖）
+
+### 静态层（8 模板 × 全源文件 × import ↔ import-map ↔ 版本提示 三方核对）
+0 问题（vue3 arco 版本化后全模板覆盖完整）。
+
+### 浏览器层逐文件扫描暴露的缺陷链（T8 套件，8 模板 × 19 源文件逐一切换）
+| # | 缺陷 | 根因 | 修复 |
+|---|---|---|---|
+| 1 | **内置 ts/js 语言模式与 volar 诊断冲突**：monaco-editor 主入口自动注册全部语言，main.ts 的诊断来自内置 ts.worker（无模板类型映射），对 vue/arco 报稳态 2307 | 内置 TypeScript feature 自激活 | `typescriptDefaults/javascriptDefaults.setDiagnosticsOptions({ noSemanticValidation, noSyntaxValidation, noSuggestionDiagnostics: true })` ——诊断唯一来源 = volar worker |
+| 2 | **volar worker 模块解析静默失败（Windows）**：`uriConverter.asFileName` 用 `uri.fsPath`，Windows 返回反斜杠路径且 `URI.file('/')` 的 fsPath 为 `\`，污染 getCurrentDirectory 与路径拼接 → node_modules 查询的 URI 构造错乱（`file://node_modules/...` authority 错乱）→ 全部静默失败 | fsPath 的 Windows 语义 | asFileName 改用 `uri.path`（posix 斜杠） |
+| 3 | **ATA 到达后 program 不重建**：@volar/monaco 的 getProjectVersion 覆盖仅由 mirror model 版本驱动，ATA 类型只递增 createSys 缓存版本 → TS 解析负缓存永驻 | worker 模式缺少 LSP 模式已有的 sys.version 合成 | setup 提供 ATA 感知的合成 getProjectVersion（sys.version + 文件指纹） |
+| 4 | **相对 .vue 导入 2307**：worker 模式的 host.fileExists 基于 sys 文件注册表（不含 mirror 同步的源文件），`./App.vue` 查不到 | worker 模式缺 LSP 模式的 project 层 fileExists | setup 覆盖 fileExists/readFile 为语言脚本感知版（`language.scripts` 命中即存在/可读） |
+| 5 | **类型依赖链跨多层包拉取不完**：vue 类型链 vue→@vue/runtime-dom→@vue/runtime-core→csstype 共 5+ 层，惰性拉取+touch 推进速度不够 | 逐层 latest 解析慢、层数多 | setup 递归预热（读 d.ts 内容提取裸导入逐层下探，深度 4）+ @vue/* 同 vue 版本注入 + 主线程 30/70/120s 三次 mirror touch |
+| 6 | **arco.css 副作用导入 2882** | TS 不认 CSS 模块 | 模板补 `env.d.ts`（`declare module '*.vue'/*.css'/*.less'/*.scss'/*.svelte'`，Vite 项目标准声明） |
+| 7 | **html 模板 layui CSS 沙箱内零请求** | 协议相对 URL `//unpkg.com/...` 在 opaque origin 的 about:srcdoc 中无法解析 | 改显式 `https://unpkg.com/...` |
+
+### 最终回归
+- **T8 逐文件扫描：8/8 模板全绿（19 源文件稳定期零诊断）**
+- 静态回归：lint / tsc / 68 单测 / 双包构建全绿
+
 ## 五、复跑方式
 ```bash
 # 前置：core 构建产物 + dev server（website 消费 dist，重建 core 后需重启 dev server）

@@ -10,6 +10,14 @@ import * as monaco from 'monaco-editor';
 import 'monaco-editor/languages/features/css/register.js';
 import 'monaco-editor/languages/features/html/register.js';
 import 'monaco-editor/languages/features/json/register.js';
+// 内置 typescript/javascript 模式的诊断开关（导入即自激活该特性）：
+// 其 worker 没有 import-map 的类型映射，会对模板依赖（vue/arco 等）报
+// 稳态的 TS2307「Cannot find module」——与 volar 的诊断冲突。这里仅保留
+// 语法高亮，诊断全部交给 volar worker（下方 setDiagnosticsOptions 关闭）。
+import {
+  javascriptDefaults,
+  typescriptDefaults,
+} from 'monaco-editor/languages/features/typescript/register.js';
 import editorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import cssWorker from 'monaco-editor/language/css/css.worker.js?worker';
 import htmlWorker from 'monaco-editor/language/html/html.worker.js?worker';
@@ -144,14 +152,63 @@ function createVueLanguageWorker(store: Store): Worker {
   return workerInstance;
 }
 
-export async function reloadLanguageTools(store: Store, withMarkers = true) {
+// ATA（npm 类型经 jsDelivr 异步获取）在首个语言工具生命周期内可能未完成；
+// TS 的模块解析结果按 languageService 实例缓存，类型到达后不会自动重解析，
+// 形成稳态的 TS2307「Cannot find module」。由于 env.fs 的 jsDelivr 缓存为
+// 模块级单例（跨重建保留），延时一次性重建语言工具即可让全新解析链命中
+// 已拉取的类型树。重建不再续排定时器，避免循环。
+let ataRearmed = false;
+let ataRearmTimer: ReturnType<typeof setTimeout> | undefined;
+// ATA 渐进拉取期间的 mirror touch 定时器（每次 touch 让失败的模块解析重试，
+// 推进一层类型依赖链；重建/清理时统一取消）
+let ataTouchTimers: ReturnType<typeof setTimeout>[] = [];
+
+function clearAtaTouchTimers() {
+  for (const t of ataTouchTimers) clearTimeout(t);
+  ataTouchTimers = [];
+}
+
+export async function reloadLanguageTools(store: Store, withMarkers = true, isAtaRearm = false) {
   disposeVue?.();
+  if (ataRearmTimer) {
+    clearTimeout(ataRearmTimer);
+    ataRearmTimer = undefined;
+  }
+  clearAtaTouchTimers();
 
   const worker = editor.createWebWorker<WorkerLanguageService>({
     worker: createVueLanguageWorker(store),
     // 保持空闲模型同步，避免语言服务读到过期内容
     keepIdleModels: true,
   });
+
+  if (!isAtaRearm && !ataRearmed) {
+    ataRearmed = true;
+    ataRearmTimer = setTimeout(() => {
+      ataRearmTimer = undefined;
+      void reloadLanguageTools(store, withMarkers, true);
+    }, 45000);
+  }
+
+  // ATA 渐进拉取的 touch 计划：worker 端已预热依赖包的 package.json/types 入口；
+  // 对 volar 语言的 model 做无害 setValue（versionId 变化、不进撤销栈）触发
+  // mirror 版本变化，让首建时未就绪的失败解析重试（每次 touch 推进一层类型链）
+  if (!isAtaRearm) {
+    for (const delay of [30000, 70000, 120000]) {
+      ataTouchTimers.push(
+        setTimeout(() => {
+          for (const model of editor.getModels()) {
+            if (
+              !model.isDisposed() &&
+              /\.(vue|json|tsx?|mts|cts|[cm]?js|jsx)$/i.test(model.uri.path)
+            ) {
+              model.setValue(model.getValue());
+            }
+          }
+        }, delay)
+      );
+    }
+  }
 
   const languageId = ['vue', 'javascript', 'typescript'];
   // 仅同步 volar 语言服务支持的扩展名（resolveFileLanguageId 只认
@@ -181,6 +238,7 @@ export async function reloadLanguageTools(store: Store, withMarkers = true) {
   );
 
   disposeVue = () => {
+    clearAtaTouchTimers();
     disposeMarkers();
     disposeAutoInsertion();
     disposeProviders.dispose();
@@ -191,6 +249,16 @@ export async function reloadLanguageTools(store: Store, withMarkers = true) {
 export function loadMonacoEnv(store: Store) {
   // snippet 规则兜底必须先于一切语言 provider 注册
   installSnippetNormalization();
+
+  // 内置 ts/js 模式诊断全关（语义/语法/建议）：它们没有模板项目的类型映射，
+  // 会对 vue/arco/react 等报「Cannot find module」；诊断由 volar worker 唯一提供。
+  const builtinDiagOff = {
+    noSemanticValidation: true,
+    noSyntaxValidation: true,
+    noSuggestionDiagnostics: true,
+  } as const;
+  typescriptDefaults.setDiagnosticsOptions(builtinDiagOff);
+  javascriptDefaults.setDiagnosticsOptions(builtinDiagOff);
 
   (self as any).MonacoEnvironment = {
     async getWorker(_: any, label: string) {

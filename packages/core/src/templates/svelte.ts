@@ -162,10 +162,15 @@ const importMap = `
 }
 `.trim();
 
+const envDts = `
+declare module '*.svelte'
+declare module '*.css'
+`.trim();
 export const SvelteTemplate = {
   'index.html': indexHtml,
   'main.ts': mainTs,
   'App.svelte': appSvelte,
   'style.css': styleCss,
+  'env.d.ts': envDts,
   [MapFile]: importMap,
 };

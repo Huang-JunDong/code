@@ -154,10 +154,14 @@ const importMap = `
 }
 `.trim();
 
+const envDts = `
+declare module '*.css'
+`.trim();
 export const SolidTemplate = {
   'index.html': indexHtml,
   'main.tsx': mainTsx,
   'App.tsx': appTsx,
   'style.css': styleCss,
+  'env.d.ts': envDts,
   [MapFile]: importMap,
 };
