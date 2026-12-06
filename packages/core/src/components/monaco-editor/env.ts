@@ -29,6 +29,7 @@ import { watchEffect } from 'vue';
 import { getOrCreateModel } from './utils';
 import { registerEmbeddedStyleColorProvider } from './color-provider';
 import { registerVueTemplateCompletionFallback } from './vue-template-completions';
+import { startMonacoLocalization } from './localize';
 import { Store } from '@/store';
 import vueWorker from './vue.worker?worker';
 import { getFileLanguage } from '@/compiler';
@@ -257,6 +258,8 @@ export async function reloadLanguageTools(store: Store, withMarkers = true, isAt
 export function loadMonacoEnv(store: Store) {
   // snippet 规则兜底必须先于一切语言 provider 注册
   installSnippetNormalization();
+  // Monaco 内置 UI 中文化（右键菜单/查找面板/hover，官方不支持 i18n）
+  startMonacoLocalization();
 
   // 内置 ts/js 模式诊断全关（语义/语法/建议）：它们没有模板项目的类型映射，
   // 会对 vue/arco/react 等报「Cannot find module」；诊断由 volar worker 唯一提供。
