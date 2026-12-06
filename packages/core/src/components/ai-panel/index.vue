@@ -23,8 +23,8 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 let abortController: AbortController | null = null;
 
 const suggestions = [
-  '创建一个带计数器的按钮组件',
-  '把页面改成登录表单样式',
+  '做一个支持拖拽排序的任务看板',
+  '实现一个本地存储的待办清单（回车添加、点击完成）',
   '为当前页面添加深色模式切换',
 ];
 

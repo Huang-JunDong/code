@@ -203,6 +203,40 @@
 ### 已知限制（volar worker 模式架构层）
 - **纯 ts/js 项目中相对 ts 文件导入**（如 `import { helper } from './helper'`）：volar worker 模式的模块解析装配（@volar/monaco 的 host 装配与 volar-service-typescript 内部 host 为独立闭包，设置层无法注入）导致相对 ts 导入误报 2307。规避方式：导入时带 `.js` 扩展（ESM 规范写法）、或项目中包含任意 .vue 文件（vue 模式下已验证正常）。npm 包导入、CSS 导入、.vue 相对导入均已正常。需上游 @volar/monaco 修复（LSP 模式已有该对接）。
 
+### 已知限制（volar worker 模式架构层）
+- **纯 ts/js 项目中相对 ts 文件导入**（如 ）：volar worker 模式的模块解析装配（@volar/monaco 的 host 装配与 volar-service-typescript 内部 host 为独立闭包，设置层无法注入）导致相对 ts 导入误报 2307。规避方式：导入时带  扩展（ESM 规范写法）、或项目中包含任意 .vue 文件（vue 模式下已验证正常）。npm 包导入、CSS 导入、.vue 相对导入均已正常。需上游 @volar/monaco 修复（LSP 模式已有该对接）。
+
+---
+
+## 追加轮 4：AI 模块示例与模型数据现代化（对照 2026-12 互联网最新知识）
+
+### 供应商模型列表更新（providers.ts）
+| 供应商 | 旧（2025 中） | 新（2026-12） | 依据 |
+|---|---|---|---|
+| OpenAI | gpt-4o-mini, gpt-4o | **gpt-5, gpt-5.1, gpt-4.1-mini** | gpt-5.1 已标 deprecated 仍可用；gpt-5 为稳定旗舰；gpt-4.1 系列长期支持 |
+| DeepSeek | deepseek-chat, deepseek-reasoner | **deepseek-v4-pro, deepseek-flash** | 旧别名已于 2026-07-24 停用（V4 命名时代） |
+| Moonshot | moonshot-v1-8k, moonshot-v1-32k | **kimi-latest, kimi-k2-0905-preview, kimi-k2-turbo-preview** | moonshot-v1 系列已被 K 系列取代 |
+| 智谱 GLM | glm-4-flash, glm-4-plus | **glm-4.6, glm-4.5-air, glm-4.5-flash** | GLM-4.6 为确认旗舰（GLM-5.4 公告 ID 未获官方 API 确认，不冒险） |
+| 通义千问 | qwen-plus, qwen-turbo | **qwen3.7-max, qwen3.6-plus, qwen3-coder-plus** | compatible-mode 已确认这些 ID |
+| Anthropic | claude-sonnet-4-5, claude-3-5-haiku-latest | **claude-opus-5-5, claude-sonnet-5-5, claude-haiku-4-5** | 5.5 代为当前最新（Sonnet 4 已退役） |
+
+### 默认模型迁移（store.ts）
+- 默认模型自动取各供应商 `models[0]`（OpenAI → gpt-5）。
+- **老用户迁移**：localStorage 中保存的已下线模型（如 gpt-4o-mini、deepseek-chat）加载时自动迁移到该供应商当前默认；自定义供应商不校验（保留用户自填模型）；原始 localStorage 不被覆盖（迁移幂等，用户手动切换后自然持久化新值）。
+
+### 建议芯片示例现代化（ai-panel）
+| 旧 | 新 |
+|---|---|
+| 创建一个带计数器的按钮组件 | 做一个支持拖拽排序的任务看板 |
+| 把页面改成登录表单样式 | 实现一个本地存储的待办清单（回车添加、点击完成） |
+| 为当前页面添加深色模式切换 | 为当前页面添加深色模式切换（保留） |
+
+### 浏览器验证
+- AI 面板默认模型 pill 显示 `gpt-5` ✓
+- 三条建议芯片为新示例 ✓
+- 配置模态逐供应商 datalist 联动全部显示新模型 ✓
+- 老用户 gpt-4o-mini 自动迁移 → pill 显示 gpt-5；自定义模型保留 ✓
+
 ## 五、复跑方式
 ```bash
 # 前置：core 构建产物 + dev server（website 消费 dist，重建 core 后需重启 dev server）

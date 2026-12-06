@@ -51,11 +51,20 @@ function loadConfig(): AiConfig {
         apiKey = '';
       }
     }
+    const providerId = saved.providerId || fallback.providerId;
+    const preset = getPreset(providerId);
+    let model = saved.model || fallback.model;
+    // 旧模型迁移：预设供应商的已下线模型（如 gpt-4o、deepseek-chat、
+    // moonshot-v1-*、glm-4-plus、claude-3-5-*）自动迁移到该供应商当前默认，
+    // 自定义供应商不做校验（保留用户自填模型）
+    if (providerId !== 'custom' && preset.models.length && !preset.models.includes(model)) {
+      model = preset.models[0];
+    }
     return {
-      providerId: saved.providerId || fallback.providerId,
+      providerId,
       baseUrl: saved.baseUrl || fallback.baseUrl,
       apiKey,
-      model: saved.model || fallback.model,
+      model,
       rememberKey: saved.rememberKey !== false,
     };
   } catch {

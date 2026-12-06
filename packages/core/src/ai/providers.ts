@@ -1,5 +1,6 @@
 // AI 服务商预设：全部为 OpenAI 兼容端点（Anthropic 单独适配）
 // BYOK 模式：API Key 仅保存在用户本地浏览器（localStorage），不经任何中间服务
+// 模型列表对照 2026-12 各官方 API 文档更新（OpenAI/DeepSeek/Kimi/智谱/通义/Anthropic）
 export type AiApiKind = 'openai' | 'anthropic';
 
 export interface AiProviderPreset {
@@ -18,14 +19,15 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     api: 'openai',
-    models: ['gpt-4o-mini', 'gpt-4o'],
+    models: ['gpt-5', 'gpt-5.1', 'gpt-4.1-mini'],
   },
   {
     id: 'deepseek',
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
     api: 'openai',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
+    // deepseek-chat/reasoner 别名已于 2026-07 停用，改用 V4 命名
+    models: ['deepseek-v4-pro', 'deepseek-flash'],
     note: '若浏览器直连受限，可将地址换为官方支持的中转网关',
   },
   {
@@ -33,28 +35,28 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
     label: 'Moonshot（Kimi）',
     baseUrl: 'https://api.moonshot.cn/v1',
     api: 'openai',
-    models: ['moonshot-v1-8k', 'moonshot-v1-32k'],
+    models: ['kimi-latest', 'kimi-k2-0905-preview', 'kimi-k2-turbo-preview'],
   },
   {
     id: 'zhipu',
     label: '智谱 GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     api: 'openai',
-    models: ['glm-4-flash', 'glm-4-plus'],
+    models: ['glm-4.6', 'glm-4.5-air', 'glm-4.5-flash'],
   },
   {
     id: 'qwen',
     label: '通义千问',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     api: 'openai',
-    models: ['qwen-plus', 'qwen-turbo'],
+    models: ['qwen3.7-max', 'qwen3.6-plus', 'qwen3-coder-plus'],
   },
   {
     id: 'anthropic',
     label: 'Anthropic（Claude）',
     baseUrl: 'https://api.anthropic.com/v1',
     api: 'anthropic',
-    models: ['claude-sonnet-4-5', 'claude-3-5-haiku-latest'],
+    models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5'],
     note: '浏览器直连需专用响应头（已自动处理）；Key 需在控制台允许浏览器访问',
   },
   {
