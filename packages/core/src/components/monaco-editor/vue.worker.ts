@@ -109,12 +109,9 @@ const ataAwareSetup = ({
   const tsHost = (project as { typescript?: Record<string, any> }).typescript;
   if (!tsHost) return;
   const URI_Ctor = URI;
-  // @volar/monaco 的 getProjectVersion 覆盖仅由 mirror model 版本驱动；而 ATA
-  // （npm 类型经 env.fs 异步写入 createSys 缓存）只递增 sys.version 不触碰
-  // mirror → TS program 缓存不失效 → 首建时未就绪的模块解析负缓存永驻，
-  // 出现稳态的 TS2307「Cannot find module」。这里提供完全自足的合成版本号
-  // （原方法不在返回对象上，无法 bind）：sys.version（fs 类型到达）+
-  // 文件清单与各自版本的指纹（编辑内容变化）。
+  // 防御性覆盖：volar createLanguageServiceHost 的内部 host 原生已合成
+  // sys.version（ATA 类型到达会触发 program 重建），此副本覆盖非必需、
+  // 保留作为结构变化的兜底。实测关键修复是 asFileName posix 化与 @vue/* 注入。
   const sys = tsHost.sys;
   tsHost.getProjectVersion = () => {
     const files = tsHost.getScriptFileNames();
@@ -126,9 +123,9 @@ const ataAwareSetup = ({
     return `${sys.version}:${files.length}:${fp}`;
   };
 
-  // 源文件存在性：TS resolution 实际使用的是内层 languageServiceHost 的
-  // fileExists（基于 sys 文件注册表，不含 mirror 同步的源文件），相对导入
-  // （如 './App.vue'）查不到会报 TS2307。覆盖内层为语言脚本感知版。
+  // 源文件存在性兜底：内层 languageServiceHost 的 fileExists 基于 sys 注册表。
+  // 注意：此覆盖写在展开副本上，volar 内部使用自身引用（相对导入的实际修复
+  // 是模板 env.d.ts 的 declare module 通配声明）；保留作为结构变化兜底。
   const lh = tsHost.languageServiceHost as Record<string, any> | undefined;
   if (lh) {
     const origFileExists = typeof lh.fileExists === 'function' ? lh.fileExists.bind(lh) : undefined;
