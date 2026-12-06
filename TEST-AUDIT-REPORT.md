@@ -122,7 +122,32 @@
 1. **ATA 类型获取**：页面加载时向 `data.jsdelivr.com` 请求 `typescript@latest`（@volar/jsdelivr 渐进增强）；离线时降级为无 npm 类型提示，属预期行为。若需彻底离线可后续加开关。
 2. **坏 import-map.json**：解析容错为空 map、预览不崩；但此时不会自动补默认 map（仅"文件缺失"时补），裸导入的模块在坏 JSON 下仍不可解析（srcdoc 内错误被错误桥接捕获展示）。属边界降级行为。
 3. **单文件模板**（react/solid/html/js/ts）无文件切换入口，相关用例 SKIP。
-4. **streaming 路径**（AI 实际请求）需真实 API Key，自动化覆盖到错误反馈为止；SSE/超时/重试逻辑由 59 个单测覆盖（`ai.spec.ts` 等）。
+4. **streaming 路径**（AI 实际请求）需真实 API Key，自动化覆盖到错误反馈为止；SSE/超时/重试逻辑由 68 个单测覆盖（`ai.spec.ts` 等）。
+
+---
+
+## 追加轮：模板模块类诊断专项（TS2307/2792）
+
+### 用户报告
+`Cannot find module '@arco-design/web-vue' … ts(2307)`（编辑器红色波浪线）。
+
+### 排查结论（对照矩阵覆盖全部 8 模板）
+| 模板 | 源码 import | import-map 版本提示 | 结论 |
+|---|---|---|---|
+| **vue3** | vue、`@arco-design/web-vue` + CSS | **arco 无版本 URL**（`esm.sh/@arco-design/web-vue?deps=vue@3.5.47`，版本藏在 query 且是 vue 的） | **缺版本提示 → ATA 走 latest 解析，窗口期/弱网/离线出现 2307** |
+| vue2 | vue、element-ui + CSS | element-ui@2.15.14 带版本 | ✓ |
+| react | react、react-dom/client、antd | 全部带版本（含 fastly +esm 形式） | ✓ |
+| solid / svelte / ts / js / html | solid-js、svelte、layui | 带版本 | ✓ |
+
+### 修复
+1. **vue3 模板版本化**：`@arco-design/web-vue@2.59.0?deps=vue@3.5.47`、目录条目同步带版本 —— ATA 直接命中版本、跳过 latest 解析。
+2. **import-map 版本提取解析器增强**（抽为纯函数 `import-map-deps.ts` + 9 个单测）：
+   - 路径版本正则升级为 `[^/?]+`（不误吃 query）；
+   - 新增 query `deps=` 逗号分隔多包版本提取（`?deps=vue@3.5.47,dayjs@1.11.0`）；
+   - 无版本 URL 不产生错误提示（交给 jsdelivr latest 兜底）。
+
+### 新增回归套件 T7（模板诊断扫描，8 用例）
+每模板加载后 30 秒逐秒轮询错误波浪线（覆盖 ATA 异步窗口）——**8/8 全程零诊断**。
 
 ## 五、复跑方式
 ```bash

@@ -46,8 +46,8 @@ const importMap = `
 {
   "imports": {
     "vue": "https://esm.sh/vue@3.5.47",
-    "@arco-design/web-vue": "https://esm.sh/@arco-design/web-vue?deps=vue@3.5.47",
-    "@arco-design/web-vue/": "https://esm.sh/@arco-design/web-vue/"
+    "@arco-design/web-vue": "https://esm.sh/@arco-design/web-vue@2.59.0?deps=vue@3.5.47",
+    "@arco-design/web-vue/": "https://esm.sh/@arco-design/web-vue@2.59.0/"
   }
 }
 `.trim();

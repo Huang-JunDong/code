@@ -24,6 +24,7 @@ import { registerVueTemplateCompletionFallback } from './vue-template-completion
 import { Store } from '@/store';
 import vueWorker from './vue.worker?worker';
 import { getFileLanguage } from '@/compiler';
+import { parseImportMapDependencies } from './import-map-deps';
 
 let initted = false;
 let wasmPromise: Promise<void> | undefined;
@@ -127,29 +128,6 @@ export function loadWasm() {
   return wasmPromise;
 }
 
-function readImportMapDependencies(store: Store): Record<string, string> {
-  const file = store.files?.['import-map.json'];
-  if (!file?.code) return {};
-
-  try {
-    const parsed = JSON.parse(file.code) as { imports?: Record<string, unknown> };
-    const imports = parsed?.imports;
-    if (!imports) return {};
-
-    const deps: Record<string, string> = {};
-    for (const [, value] of Object.entries(imports)) {
-      if (typeof value !== 'string') continue;
-      // esm.sh 形式：https://esm.sh/vue@3.5.26 或 https://esm.sh/@scope/pkg@1.0.0/xxx
-      const match = value.match(/\/((?:@[\w.-]+\/)?[\w.-]+)@([^/]+)/);
-      if (!match) continue;
-      deps[match[1]] = match[2];
-    }
-    return deps;
-  } catch {
-    return {};
-  }
-}
-
 let disposeVue: undefined | (() => void);
 export function disposeLanguageTools() {
   disposeVue?.();
@@ -161,7 +139,7 @@ function createVueLanguageWorker(store: Store): Worker {
   // 仅同步 import-map 依赖版本表（npm 类型获取的版本提示）
   const workerInstance = new vueWorker();
   workerInstance.postMessage({
-    __codeplayer_dependencies: readImportMapDependencies(store),
+    __codeplayer_dependencies: parseImportMapDependencies(store.files?.['import-map.json']?.code),
   });
   return workerInstance;
 }
