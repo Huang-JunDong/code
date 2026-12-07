@@ -140,7 +140,9 @@ const erudaPlugin = (hooks: Hooks) => {
     const bootstrap = [
       source,
       ';window.__eruda = window.eruda;',
-      'window.eruda.init();',
+      // displaySize 默认 80%——控制台会占掉预览区八成高度，主视角被挤成一条；
+      // 改为 40% 给页面内容留主体（用户仍可在 eruda Settings 面板手动调）
+      'window.eruda.init({ defaults: { displaySize: 40 } });',
       'if (window.__eruda._entryBtn) { window.__eruda._entryBtn.hide(); }',
       'window.addEventListener("message", function (e) { var d = e.data; if (d && typeof d.__codeplayer_toggle_console !== "undefined" && window.__eruda) { if (d.__codeplayer_toggle_console) { window.__eruda.show(); } else { window.__eruda.hide(); } } });',
       'if (window.__eruda._entryBtn && window.__eruda._entryBtn._events && window.__eruda._entryBtn._events.click) { window.__eruda._entryBtn._events.click.push(function () { setTimeout(function () { try { var devtools = window.__eruda._shadowRoot && window.__eruda._shadowRoot.querySelector(".eruda-dev-tools"); var visible = !!(devtools && window.getComputedStyle(devtools).display !== "none"); window.parent.postMessage({ __codeplayer_console_toggled: visible }, "*"); } catch (e) {} }, 320); }); }',
@@ -332,8 +334,10 @@ function formatError(err: { kind: string; message: string; stack?: string }): st
   display: flex;
   flex-direction: column;
   background-color: var(--codeplayer-error-bgc, #2b1a1d);
+  background-image: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.12));
   border-top: 1px solid var(--codeplayer-error-border, #f53f3f);
-  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.25);
+  border-radius: var(--codeplayer-radius-lg) var(--codeplayer-radius-lg) 0 0;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.25);
   font-family: @font-family;
   .codeplayer-error-header {
     display: flex;
@@ -350,15 +354,19 @@ function formatError(err: { kind: string; message: string; stack?: string }): st
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 20px;
-      height: 20px;
+      width: 22px;
+      height: 22px;
       border: none;
-      border-radius: 3px;
+      border-radius: var(--codeplayer-radius-md);
       background: transparent;
       color: #fff;
       cursor: pointer;
+      transition: background-color var(--codeplayer-transition);
       &:hover {
-        background-color: rgba(255, 255, 255, 0.2);
+        background-color: rgba(255, 255, 255, 0.22);
+      }
+      &:active {
+        background-color: rgba(255, 255, 255, 0.32);
       }
     }
   }

@@ -42,11 +42,22 @@ function toggle() {
     @keydown.enter="toggle"
     @keydown.space.prevent="toggle"
   >
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18">
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
       <path
-        fill="currentColor"
-        d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h3a3 3 0 0 1 3 3v1h.5A2.5 2.5 0 0 1 22 13.5v2A2.5 2.5 0 0 1 19.5 18H19v1a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-1h-.5A2.5 2.5 0 0 1 2 15.5v-2A2.5 2.5 0 0 1 4.5 11H5v-1a3 3 0 0 1 3-3h3V5.73A2 2 0 0 1 12 2Zm-1 7h-3a1 1 0 0 0-1 1v1h.5a2.5 2.5 0 0 1 0 5H7v1a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1h-.5a2.5 2.5 0 0 1 0-5H17v-1a1 1 0 0 0-1-1h-3v1.27A2 2 0 0 1 11 8.73V9Z"
+        d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"
       />
+      <path d="M20 3v4" />
+      <path d="M22 5h-4" />
     </svg>
   </div>
 </template>

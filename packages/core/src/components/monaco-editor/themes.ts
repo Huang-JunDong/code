@@ -15,6 +15,7 @@ export const darkPlus: monaco.editor.IStandaloneThemeData = {
     'list.activeSelectionIconForeground': '#ffffff',
     'list.dropBackground': '#383b3d',
     'menu.background': '#252526',
+    'menu.border': '#454545',
     'menu.foreground': '#cccccc',
     'ports.iconRunningProcessForeground': '#369432',
     'sideBarSectionHeader.background': '#00000000',
@@ -23,6 +24,9 @@ export const darkPlus: monaco.editor.IStandaloneThemeData = {
     'statusBarItem.remoteBackground': '#16825d',
     'statusBarItem.remoteForeground': '#ffffff',
     'tab.lastPinnedBorder': '#cccccc33',
+    // 菜单阴影：monaco 菜单 box-shadow 依赖 --vscode-widget-shadow。
+    // 注意 monaco 的 defineTheme 只支持 #hex 颜色（Color.fromHex 解析失败会兜底成红色）
+    'widget.shadow': '#0000007d',
   },
   rules: [
     { foreground: '#D4D4D4', token: 'meta.embedded' },
@@ -212,6 +216,7 @@ export const lightPlus: monaco.editor.IStandaloneThemeData = {
     'list.activeSelectionIconForeground': '#ffffff',
     'list.dropBackground': '#d6ebff',
     'menu.background': '#ffffff',
+    'menu.border': '#d4d4d4',
     'menu.foreground': '#616161',
     'ports.iconRunningProcessForeground': '#369432',
     'sideBarSectionHeader.background': '#00000000',
@@ -220,6 +225,8 @@ export const lightPlus: monaco.editor.IStandaloneThemeData = {
     'statusBarItem.remoteBackground': '#16825d',
     'statusBarItem.remoteForeground': '#ffffff',
     'tab.lastPinnedBorder': '#61616130',
+    // 菜单阴影：monaco 菜单 box-shadow 依赖 --vscode-widget-shadow（仅支持 #hex，见 dark 侧注释）
+    'widget.shadow': '#00000029',
   },
   rules: [
     { foreground: '#000000', token: 'meta.embedded' },

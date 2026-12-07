@@ -6,7 +6,7 @@ import { detectFramework, collectErrors, getErrorResult, invalidateCompiled } fr
 // 其 npm 包（CJS 工厂）在打包环境下与 standalone 内置插件表不兼容（_applyDefaults 冲突），
 // 因此这是工具链 CDN 本地化的唯一例外：运行时从 esm.sh 加载 ESM 版 preset。
 // 待 babel-preset-solid 发布原生 ESM/Babel 8 兼容版本后可回归本地打包。
-const SOLID_PRESET_URL = 'https://esm.sh/babel-preset-solid@1.9.19';
+const SOLID_PRESET_URL = 'https://cdn.jsdmirror.com/npm/babel-preset-solid@1.9.19/+esm';
 
 let presetPromise: Promise<any> | null = null;
 let presetRegistered = false;

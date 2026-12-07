@@ -14,6 +14,7 @@ export const MONACO_ZH_LABELS: Record<string, string> = {
   Redo: '重做',
   // 右键菜单：编辑
   'Change All Occurrences': '更改所有出现项',
+  'Rename Symbol': '重命名符号',
   'Format Document': '格式化文档',
   'Format Selection': '格式化选定内容',
   Find: '查找',

@@ -3,7 +3,7 @@
 @import './file-bar/index.less';
 @import './preview/index.less';
 
-@toolbar-height: 36px;
+@toolbar-height: 40px;
 @mobile-tabs-height: 40px;
 
 .codeplayer-container {
@@ -179,6 +179,21 @@
           border-bottom: 1px solid var(--codeplayer-border-color);
           font-weight: 600;
           color: var(--codeplayer-main-color);
+        }
+
+        // 抽屉只存在于移动端布局：文件重命名/删除按钮常显，不依赖 hover
+        .file-item .file-right {
+          opacity: 1;
+
+          .file-option-button {
+            display: flex;
+            width: 20px;
+            height: 20px;
+            padding: 2px;
+            box-sizing: content-box;
+            align-items: center;
+            justify-content: center;
+          }
         }
       }
     }

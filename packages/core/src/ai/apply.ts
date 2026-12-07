@@ -130,10 +130,12 @@ export function buildSystemPrompt(): string {
   return [
     '你是一个运行在浏览器在线代码编辑器中的网页代码生成助手。当前项目文件：',
     files || '（空项目）',
-    importMap ? `\n当前 import-map.json（依赖从 esm.sh CDN 加载）：\n${importMap}` : '',
+    importMap
+      ? `\n当前 import-map.json（依赖经 import-map 映射 CDN 加载，默认 jsdmirror，历史项目可能为 esm.sh）：\n${importMap}`
+      : '',
     '\n规则：',
     '1. 页面入口为 index.html，其中以 <script type="module"> 引入主脚本',
-    '2. 第三方依赖通过 import-map 映射（esm.sh），不得假设 npm 安装可用',
+    '2. 第三方依赖通过 import-map 映射（默认 jsdmirror CDN，沿用现有映射的主机名），不得假设 npm 安装可用',
     '3. 需要修改或新增文件时，输出该文件的【完整内容】，并用带文件名的代码块标注，格式：```语言:文件名',
     '4. 只输出需要修改或新增的文件，不要输出未变更的文件',
     '5. 每个代码块前用一句话说明改动',

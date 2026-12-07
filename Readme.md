@@ -38,6 +38,24 @@ pnpm add online-editor
 
 ## 🔨 使用
 
+### 嵌入页面前置要求（移动端必读）
+
+宿主页面的 `<head>` 中必须包含 viewport 声明，否则手机浏览器会按 ~980px 的
+桌面视口排版，组件将始终走桌面布局（不会出现移动端底部菜单 / 代码·预览标签页 /
+文件抽屉）：
+
+```html
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+```
+
+移动端下组件会按 `visualViewport` 的实际可视高度**自动铺满可视区**：即使宿主
+容器使用 `100vh` 定高（移动浏览器地址栏会压住视口底部一段），底部工具栏也
+始终保持在可视区内，无需滚动，底部不会留白。若想刻意留出空隙，可通过
+`mobileHeightVh` 配置项或 `?mobileHeightVh=` URL 参数调整占比（10-100，默认
+100 即自动铺满，如设 90 为 90vh 效果）。建议宿主容器高度优先使用 `100dvh` 或 `html/body 100%`
+链，避免 `100vh`。组件在"移动真机 + 宽视口"时会输出一次 console.warn 提示
+viewport 问题。
+
 ### 基础用法
 
 ```vue
@@ -124,6 +142,7 @@ createApp(App).mount('#app');`,
 | `sandbox`      | `boolean`                | `true`  | 预览沙箱隔离（opaque origin）。设为 `false` 时用户代码与宿主同源（可用持久化存储，但用户代码可访问宿主 DOM/Cookie，慎用） |
 | `document`     | `string`                 | -       | 文档链接地址               |
 | `github`       | `string`                 | -       | GitHub 地址                |
+| `mobileHeightVh` | `number`               | `100`   | 移动端高度占可视视口的百分比（10-100），默认自动铺满真实可视高度（避免地址栏压住底部工具栏）；设 90 等值可在底部留出空隙，也可通过 URL 参数调节 |
 
 ## 📣 事件
 
@@ -243,8 +262,9 @@ traverseDirectory(distDir);
 
 | 类别 | 资源 | 策略 |
 | --- | --- | --- |
-| 工具链（编辑器能力） | TypeScript 编译器、Svelte 编译器、babel-preset-solid、eruda 调试工具 | **已完全本地化**：全部打包进组件产物（按需分块加载），离线可用，无 CDN 供应链风险 |
-| 预览运行时依赖 | import-map.json 中的 vue / arco / antd / element-ui 等框架库 | **保留 CDN（esm.sh），可自由编辑替换**：这是 Playground 的核心机制——预览运行的框架版本由用户通过 `import-map.json` 控制，内置本地包会破坏"用户自选版本"的能力 |
+| 工具链（编辑器能力） | TypeScript 编译器、Svelte 编译器、eruda 调试工具 | **已完全本地化**：全部打包进组件产物（按需分块加载），离线可用，无 CDN 供应链风险 |
+| Solid 编译插件 | babel-preset-solid | **CDN 加载（jsdmirror 镜像）**：该包与打包后的 Babel 存在结构性冲突无法本地化，从国内可达的 jsdmirror 镜像按需加载 ESM 版 |
+| 预览运行时依赖 | import-map.json 中的 vue / arco / antd / element-ui 等框架库 | **保留 CDN（默认 jsdmirror 镜像，历史项目可能为 esm.sh），可自由编辑替换**：这是 Playground 的核心机制——预览运行的框架版本由用户通过 `import-map.json` 控制，内置本地包会破坏"用户自选版本"的能力。jsdmirror 为国内可达的 jsDelivr 镜像 |
 | 任意 npm 包类型提示 | Volar worker 按需从 jsDelivr 拉取 npm 包的 .d.ts（ATA） | **保留远程（渐进增强）**：包集合无法穷举打包；离线/被拦截时静默降级为无类型提示，不影响编辑与运行 |
 
 如需完全内网部署：将 import-map.json 中的 CDN 地址替换为你内网镜像（该文件在文件栏可直接编辑），并接受类型提示降级或自建 fs provider。

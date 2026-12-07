@@ -3,15 +3,36 @@
     .file-list {
       .file-item {
         .file-right {
+          opacity: 0;
+          transition: opacity var(--codeplayer-transition);
+
           .file-option-button {
             display: none;
+            border-radius: 6px;
           }
         }
         &:hover {
-          color: var(--codeplayer-brand);
           .file-right {
+            opacity: 1;
+
             .file-option-button {
-              display: block;
+              display: flex;
+            }
+          }
+        }
+        // 触屏设备无 hover：常显 + 可点按尺寸（与 file-list.vue scoped 同步修改）
+        @media (hover: none), (pointer: coarse) {
+          .file-right {
+            opacity: 1;
+
+            .file-option-button {
+              display: flex;
+              width: 20px;
+              height: 20px;
+              padding: 2px;
+              box-sizing: content-box;
+              align-items: center;
+              justify-content: center;
             }
           }
         }
@@ -32,17 +53,21 @@
   .operate-btn {
     display: flex;
     align-items: center;
+    justify-content: center;
     .file-option-button {
       cursor: pointer;
+      border-radius: 6px;
       &:hover {
         color: var(--codeplayer-brand);
+        background-color: var(--codeplayer-hover-bgc);
       }
       &:active {
         color: var(--codeplayer-brand-active);
+        background-color: var(--codeplayer-active-bgc);
       }
     }
   }
   .import-map-container {
-    border-top: 1px solid @border-color;
+    border-top: 1px solid var(--codeplayer-border-color);
   }
 }

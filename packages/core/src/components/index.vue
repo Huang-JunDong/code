@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { watch, computed, ref, onUnmounted } from 'vue';
+import { watch, computed, ref, onMounted, onUnmounted } from 'vue';
 import { store } from '@/store';
 import { atou } from '@/utils';
 import { getTemplate, File } from '@/compiler';
@@ -20,6 +20,7 @@ const emit = defineEmits<{
   (e: 'error', errors: Error[]): void;
 }>();
 
+const rootEl = ref<HTMLElement>();
 const loaded = ref(false);
 
 const CodeSlotName = computed(() => (store.reverse ? 'right' : 'left'));
@@ -78,6 +79,71 @@ onUnmounted(() => {
   }
   window.removeEventListener('load', handleReady);
   document.removeEventListener('DOMContentLoaded', handleReady);
+});
+
+// ---------- 移动端可视高度自适应 ----------
+// 宿主容器若按 100vh 定高，移动浏览器的地址栏/底部工具条会压住视口底部一段
+// （100vh > 实际可视高度），组件随容器等高 → 底部工具栏落到可视区外，且
+// 此类页面通常禁止滚动，用户永远看不到底部工具。
+// 用 visualViewport 的真实可视高度约束组件高度，底部工具始终可见。
+let vvRafId = 0;
+let vvCleanup: (() => void) | null = null;
+
+function clearVisualViewportHeight() {
+  const el = rootEl.value;
+  if (el) el.style.height = '';
+}
+
+function applyVisualViewportHeight() {
+  const vv = window.visualViewport;
+  const el = rootEl.value;
+  if (!vv || !el) return;
+  if (!store.isMobile) {
+    clearVisualViewportHeight();
+    return;
+  }
+  // 仅当组件被宿主铺满视口（容器高度 ≥ 可视区 95%）时才纠偏；
+  // 小容器嵌入（如半屏挂件）保持 100% 跟随容器，不做干预
+  const parent = el.parentElement;
+  if (!parent) return;
+  const parentH = parent.getBoundingClientRect().height;
+  if (parentH < window.innerHeight * 0.95) {
+    clearVisualViewportHeight();
+    return;
+  }
+  // 按配置的视口高度百分比显示（默认 100，自动铺满真实可视高度）
+  const ratio = Math.min(100, Math.max(10, store.mobileHeightVh || 100));
+  const h = Math.round((vv.height * ratio) / 100);
+  if (h > 0) el.style.height = `${h}px`;
+}
+
+onMounted(() => {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const onResize = () => {
+    if (vvRafId) cancelAnimationFrame(vvRafId);
+    vvRafId = requestAnimationFrame(() => {
+      vvRafId = 0;
+      applyVisualViewportHeight();
+    });
+  };
+  applyVisualViewportHeight();
+  // 挂载瞬间宿主布局可能尚未就绪（父容器测得 0 会被跳过），
+  // 延迟补跑几次，不依赖浏览器后续派发 resize
+  [100, 300, 800].forEach((delay) => setTimeout(applyVisualViewportHeight, delay));
+  vv.addEventListener('resize', onResize);
+  window.addEventListener('resize', onResize);
+  vvCleanup = () => {
+    if (vvRafId) cancelAnimationFrame(vvRafId);
+    vv.removeEventListener('resize', onResize);
+    window.removeEventListener('resize', onResize);
+    clearVisualViewportHeight();
+  };
+});
+
+onUnmounted(() => {
+  vvCleanup?.();
+  vvCleanup = null;
 });
 
 const init = () => {
@@ -210,6 +276,7 @@ watch(
 
 <template>
   <div
+    ref="rootEl"
     class="codeplayer-container"
     :class="{ 'is-mobile': store.isMobile, 'no-toolbar': !store.showToolbar }"
   >

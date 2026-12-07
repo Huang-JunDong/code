@@ -15,34 +15,76 @@ import type * as monaco from 'monaco-editor';
 import * as ts from 'typescript';
 
 const originalFetch = globalThis.fetch.bind(globalThis);
-globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-  const rewrite = (url: string) => {
-    try {
-      const u = new URL(url);
-      if (u.hostname === 'cdn.jsdelivr.net') {
-        u.hostname = 'fastly.jsdelivr.net';
-        return u.toString();
-      }
-      return url;
-    } catch {
-      return url;
+
+// jsDelivr 全域名（cdn/data/fastly）在部分网络环境不可达，统一改写为国内可达源：
+// - 文件内容：cdn/fastly.jsdelivr.net/npm/... → cdn.jsdmirror.com/npm/...（jsDelivr 文件镜像）
+// - data.jsdelivr.com 元数据 API → registry.npmmirror.com（npm 文件镜像，含目录树 API）：
+//   · /v1/package/resolve/npm/{name}@{tag} → /{name}/{tag}（取 manifest 的 version 字段）
+//   · /v1/package/npm/{name}@{version}/flat → /{name}/{version}/files/（目录树）
+//     并把 npmmirror 的树形结构转换为 jsDelivr 的 flat 格式（volar fs 的消费契约：
+//     files[].name 以 / 开头，time/size 供 stat 使用）
+type NpmMirrorNode = {
+  path: string;
+  type?: string;
+  size?: number;
+  lastModified?: string;
+  files?: NpmMirrorNode[];
+};
+
+function treeToFlat(
+  node: NpmMirrorNode,
+  out: Array<{ name: string; time?: string; size?: number }> = []
+) {
+  for (const f of node.files ?? []) {
+    if (f.type === 'directory') {
+      treeToFlat(f, out);
+    } else {
+      out.push({ name: f.path, time: f.lastModified, size: f.size });
     }
-  };
-
-  if (typeof input === 'string') {
-    return originalFetch(rewrite(input), init);
   }
+  return out;
+}
 
-  if (input instanceof URL) {
-    return originalFetch(new URL(rewrite(input.toString())), init);
+globalThis.fetch = async (
+  input: RequestInfo | URL,
+  init?: RequestInit
+): Promise<Response> => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  try {
+    const u = new URL(url);
+    if (u.hostname === 'cdn.jsdelivr.net' || u.hostname === 'fastly.jsdelivr.net') {
+      u.hostname = 'cdn.jsdmirror.com';
+      return originalFetch(u.toString(), init);
+    }
+    if (u.hostname === 'data.jsdelivr.com') {
+      // /v1/package/resolve/npm/{name}@{tag} → npmmirror dist-tag（取 version）。
+      // {name} 允许含 / 以兼容 scoped 包（@scope/name@tag），取最后一个 @ 分隔
+      const resolveMatch = u.pathname.match(/^\/v1\/package\/resolve\/npm\/(.+)$/);
+      if (resolveMatch) {
+        const pkgPath = resolveMatch[1];
+        const at = pkgPath.lastIndexOf('@');
+        const name = at > 0 ? pkgPath.slice(0, at) : pkgPath;
+        const tag = at > 0 ? pkgPath.slice(at + 1) : 'latest';
+        const res = await originalFetch(`https://registry.npmmirror.com/${name}/${tag}`);
+        const body = res.ok ? JSON.stringify({ version: (await res.json()).version }) : '{}';
+        return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      // /v1/package/npm/{name}@{version}/flat → npmmirror 目录树转 jsdelivr flat
+      const flatMatch = u.pathname.match(/^\/v1\/package\/npm\/([^/]+(?:\/[^/]+)?)@([^/]+)\/flat$/);
+      if (flatMatch) {
+        const res = await originalFetch(
+          `https://registry.npmmirror.com/${flatMatch[1]}/${flatMatch[2]}/files/`
+        );
+        const body = res.ok
+          ? JSON.stringify({ files: treeToFlat(await res.json()) })
+          : JSON.stringify({ files: [] });
+        return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+    }
+  } catch {
+    // 改写异常时按原 URL 继续（volar 对请求失败已有降级）
   }
-
-  const req = input as Request;
-  const nextUrl = rewrite(req.url);
-  if (nextUrl === req.url) {
-    return originalFetch(req, init);
-  }
-  return originalFetch(new Request(nextUrl, req.clone()), init);
+  return originalFetch(input, init);
 };
 
 // npm 包类型获取（ATA）的版本提示，来源为主线程同步的 import-map 解析结果

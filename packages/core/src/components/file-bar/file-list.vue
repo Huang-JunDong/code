@@ -96,7 +96,7 @@ const getIcon = (filename: string) => {
           <img class="file-item-icon" :src="getIcon(filename)" />
           <div class="file-item-name">{{ filename }}</div>
         </div>
-        <div v-if="filename !== MapFile" class="file-right">
+        <div v-if="filename !== MapFile" class="file-right" @click.stop>
           <RenameFile @click="() => emit('handleClickRename', filename)" />
           <DeleteFile :filename="filename" />
           <!-- <HomeFile :filename="filename" /> -->
@@ -109,10 +109,13 @@ const getIcon = (filename: string) => {
 .file-list {
   flex: 1;
   overflow: auto;
+  padding: 4px 8px 8px;
+
   .file-item {
-    font-size: 14px;
+    font-size: 13px;
     line-height: 20px;
-    padding: 4px;
+    padding: 4px 8px;
+    margin-bottom: 2px;
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -120,50 +123,99 @@ const getIcon = (filename: string) => {
     width: 100%;
     box-sizing: border-box;
     user-select: none;
+    border-radius: var(--codeplayer-radius-md);
+    transition:
+      background-color var(--codeplayer-transition),
+      color var(--codeplayer-transition);
+
     .file-left {
       display: flex;
       align-items: center;
       flex: 1;
       overflow: hidden;
+
       .file-item-icon {
-        height: 16px;
-        width: 16px;
-        object-fit: cover;
-        margin-right: 2px;
+        height: 18px;
+        width: 18px;
+        // contain：非方形 SVG（如 svelte 98x118）不再被裁切变形
+        object-fit: contain;
+        margin-right: 8px;
+        flex-shrink: 0;
       }
+
       .file-item-name {
         flex: 1;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      &:hover {
-        color: var(--codeplayer-brand);
-      }
-      &:active {
-        color: var(--codeplayer-brand-active);
-      }
     }
+
     .file-right {
       display: flex;
       align-items: center;
+      gap: 2px;
       color: var(--codeplayer-text-secondary);
+      opacity: 0;
+      transition: opacity var(--codeplayer-transition);
+
       .file-option-button {
         display: none;
+        border-radius: 6px;
       }
     }
+
     &:hover {
-      color: var(--codeplayer-brand);
+      background-color: var(--codeplayer-hover-bgc);
+
       .file-right {
+        opacity: 1;
+
         .file-option-button {
-          display: block;
+          display: flex;
+        }
+      }
+    }
+
+    &:active {
+      background-color: var(--codeplayer-active-bgc);
+    }
+
+    &:focus-within {
+      .file-right {
+        opacity: 1;
+
+        .file-option-button {
+          display: flex;
         }
       }
     }
   }
+
+  // 触屏设备无 hover：操作按钮常显并保证可点按尺寸
+  @media (hover: none), (pointer: coarse) {
+    .file-item .file-right {
+      opacity: 1;
+
+      .file-option-button {
+        display: flex;
+        width: 20px;
+        height: 20px;
+        padding: 2px;
+        box-sizing: content-box;
+        align-items: center;
+        justify-content: center;
+      }
+    }
+  }
+
   .active-file-item {
     background-color: var(--codeplayer-active-file-bgc);
-    color: var(--codeplayer-brand);
+    color: var(--codeplayer-active-file-color);
+
+    &:hover {
+      background-color: var(--codeplayer-active-file-bgc);
+    }
   }
 }
 </style>

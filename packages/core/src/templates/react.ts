@@ -40,29 +40,32 @@ const App: React.FC = () => (
 export default App;
 `.trim();
 
+// antd-style 依赖 esm.sh 的 external 语义（jsdmirror 无法外置 antd/react，会产生多实例），
+// 需要可访问 esm.sh 的网络；默认模板未使用该包
+// react-dom/client 为子路径 +esm：前缀映射无法追加，需显式映射
 const importMap = `
 {
   "imports": {
-    "react": "https://esm.sh/react@19.3.1",
-    "react/": "https://esm.sh/react@19.3.1/",
-    "react-dom": "https://esm.sh/react-dom@19.3.1",
-    "react-dom/": "https://esm.sh/react-dom@19.3.1/",
-    "antd": "https://esm.sh/antd@6.7.2?external=react,react-dom,@ant-design/colors,@ant-design/fast-color,@rc-component/mini-decimal,react-is&bundle",
-    "@ant-design/icons": "https://esm.sh/@ant-design/icons@6.3.4?external=react,react-dom,@ant-design/colors",
-    "@ant-design/icons/": "https://esm.sh/@ant-design/icons@6.3.4/",
-    "@ant-design/colors": "https://fastly.jsdelivr.net/npm/@ant-design/colors@8.0.1/+esm",
-    "@ant-design/fast-color": "https://fastly.jsdelivr.net/npm/@ant-design/fast-color@3.0.1/+esm",
-    "@rc-component/mini-decimal": "https://fastly.jsdelivr.net/npm/@rc-component/mini-decimal@1.1.3/+esm",
+    "react": "https://cdn.jsdmirror.com/npm/react@19.3.1/+esm",
+    "react/": "https://cdn.jsdmirror.com/npm/react@19.3.1/",
+    "react-dom": "https://cdn.jsdmirror.com/npm/react-dom@19.3.1/+esm",
+    "react-dom/client": "https://cdn.jsdmirror.com/npm/react-dom@19.3.1/client/+esm",
+    "react-dom/": "https://cdn.jsdmirror.com/npm/react-dom@19.3.1/",
+    "antd": "https://cdn.jsdmirror.com/npm/antd@6.7.2/+esm",
+    "@ant-design/icons": "https://cdn.jsdmirror.com/npm/@ant-design/icons@6.3.4/+esm",
+    "@ant-design/icons/": "https://cdn.jsdmirror.com/npm/@ant-design/icons@6.3.4/",
+    "@ant-design/colors": "https://cdn.jsdmirror.com/npm/@ant-design/colors@8.0.1/+esm",
+    "@ant-design/fast-color": "https://cdn.jsdmirror.com/npm/@ant-design/fast-color@3.0.1/+esm",
+    "@rc-component/mini-decimal": "https://cdn.jsdmirror.com/npm/@rc-component/mini-decimal@1.1.3/+esm",
     "antd-style": "https://esm.sh/antd-style@4.1.0?external=react,react-dom,antd",
     "antd-style/": "https://esm.sh/antd-style@4.1.0/",
-    "clsx": "https://esm.sh/clsx@2.1.1",
-    "dayjs": "https://esm.sh/dayjs@1.11.23",
-    "dayjs/": "https://esm.sh/dayjs@1.11.23/",
-    "react-is": "https://esm.sh/react-is@19.3.1",
-    "react-is/": "https://esm.sh/react-is@19.3.1/"
+    "clsx": "https://cdn.jsdmirror.com/npm/clsx@2.1.1/+esm",
+    "dayjs": "https://cdn.jsdmirror.com/npm/dayjs@1.11.23/+esm",
+    "dayjs/": "https://cdn.jsdmirror.com/npm/dayjs@1.11.23/",
+    "react-is": "https://cdn.jsdmirror.com/npm/react-is@19.3.1/+esm",
+    "react-is/": "https://cdn.jsdmirror.com/npm/react-is@19.3.1/"
   }
-}
-`.trim();
+}`;
 
 const envDts = `
 declare module '*.tsx'

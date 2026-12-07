@@ -14,7 +14,7 @@ import { onMounted, onBeforeUnmount, ref, shallowRef, nextTick, watch, computed 
 import * as monaco from 'monaco-editor';
 import { disposeLanguageTools, initMonaco, loadWasm } from './env';
 import { getOrCreateModel } from './utils';
-import { loadGrammars } from 'monaco-volar';
+import { loadGrammars } from './tm-grammars';
 import { darkPlus, lightPlus } from './themes';
 import { store } from '@/store';
 import { getFileLanguage, getFileExtraName } from '@/compiler';
@@ -139,6 +139,15 @@ onMounted(async () => {
     wordBasedSuggestions: 'currentDocument',
     'semanticHighlighting.enabled': true,
     fixedOverflowWidgets: true,
+    // monaco 0.58+ 默认 useShadowDOM: true，会把右键菜单挂进 shadow root，带来两个问题：
+    // 1. 主题 CSS 变量（--vscode-*）由 document.head 的 .monaco-editor/.monaco-component
+    //    规则定义，无法作用于 shadow 树内部，菜单背景/边框/阴影全部取不到值，
+    //    变成透明浮层，与编辑器背景无法区分；
+    // 2. 菜单容器（.shadow-root-host）只在首次创建时被 localize.ts 的 body
+    //    MutationObserver 看见，之后每次打开菜单都是 shadow 树内重建、不产生
+    //    body 侧变更记录，右键菜单第二次起不再翻译成中文。
+    // 关闭 shadow DOM 让菜单回到 light DOM，两个问题一并解决（0.57 之前的默认行为）。
+    useShadowDOM: false,
     // 移动端滚动条优化
     scrollbar: {
       vertical: 'auto',
@@ -289,28 +298,44 @@ onBeforeUnmount(() => {
     height: 100%;
     overflow: hidden;
   }
+  // monaco 0.58 的 .monaco-menu 边框依赖 --vscode-strokeThickness（VS Code workbench
+  // 专有变量，standalone 未定义 → 整条 border 声明失效），这里补一像素描边，
+  // 配合主题的 widget.shadow 让右键菜单与编辑器背景有明确区分
+  :deep(.monaco-menu) {
+    border: 1px solid var(--vscode-menu-border, #454545);
+  }
   .code-tools {
     position: absolute;
-    right: 0px;
-    top: 0px;
+    right: 8px;
+    top: 8px;
     z-index: 999;
     display: none;
+    // 玻璃胶囊：半透明浮层 + 毛玻璃 + 细描边，替代原先的直角拼接块
+    background-color: var(--codeplayer-float-bgc);
+    background-color: color-mix(in srgb, var(--codeplayer-float-bgc) 72%, transparent);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--codeplayer-border-color);
+    border-radius: var(--codeplayer-radius-lg);
+    box-shadow: var(--codeplayer-shadow-sm);
+    overflow: hidden;
 
     :deep(.toolbar-icon) {
       display: flex;
       align-items: center;
       justify-content: center;
-      background-color: var(--codeplayer-copy-icon-color);
-      box-shadow: var(--codeplayer-copy-shadow);
+      background-color: transparent;
+      box-shadow: none;
       border-radius: 0;
       cursor: pointer;
-      height: 24px;
+      width: 30px;
+      height: 30px;
       &:hover {
-        color: var(--codeplayer-brand-active);
+        background-color: var(--codeplayer-hover-bgc);
+        color: var(--codeplayer-main-color);
       }
     }
     :deep(.toolbar-icon:first-child) {
-      border-bottom-left-radius: 4px;
+      border-radius: 0;
     }
   }
   &:hover {

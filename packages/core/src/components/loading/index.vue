@@ -54,6 +54,7 @@ onUnmounted(() => {
 .loading-container {
   background-color: var(--codeplayer-filebar-bgc, #ffffff);
   flex-direction: column;
+  gap: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -62,9 +63,10 @@ onUnmounted(() => {
   left: 0;
   width: 100%;
   height: 100%;
+  animation: cp-loading-in 0.25s ease;
   .loader-icon {
-    width: 120px;
-    height: 120px;
+    width: 96px;
+    height: 96px;
     .frame-path {
       fill: var(--codeplayer-loading-frame, #34495e);
     }
@@ -83,6 +85,14 @@ onUnmounted(() => {
   }
   .loading-text {
     color: var(--codeplayer-text-secondary, #666666);
+  }
+}
+@keyframes cp-loading-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 </style>

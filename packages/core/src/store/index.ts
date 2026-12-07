@@ -13,6 +13,22 @@ const MOBILE_BREAKPOINT = 768;
 // 检测是否为移动端
 const checkIsMobile = () => window.innerWidth < MOBILE_BREAKPOINT;
 
+// 移动真机 + 宽视口 = 宿主页面缺少 viewport meta 的典型特征：
+// 手机浏览器会回退到 ~980px 布局视口按桌面排版，组件随之走桌面布局
+// （工具栏在顶部、无移动端底部菜单/标签页）。此时给出一次性修复提示。
+function warnMissingViewportMeta() {
+  if (typeof navigator === 'undefined') return;
+  const isMobileUa = /iPhone|iPad|iPod|Android|Mobile|HarmonyOS/i.test(navigator.userAgent);
+  if (isMobileUa && window.innerWidth >= MOBILE_BREAKPOINT) {
+    console.warn(
+      '[online-editor] 检测到移动设备，但页面视口宽度 >= 768px。' +
+        '这通常是宿主页面缺少 viewport 声明导致手机按桌面排版（移动端布局不会生效）。' +
+        '请在宿主页面 <head> 中添加：<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+    );
+  }
+}
+warnMissingViewportMeta();
+
 export interface Store {
   entry: string;
   activeFile: string;
@@ -39,6 +55,8 @@ export interface Store {
   isMobile: boolean;
   mobileView: MobileView;
   showMobileFileBar: boolean;
+  /** 移动端组件高度占可视视口的百分比（10-100，默认 100 即自动铺满真实可视高度） */
+  mobileHeightVh: number;
 }
 
 const params = new URLSearchParams(location.search);
@@ -101,6 +119,7 @@ export const store = reactive<Store>({
   isMobile: checkIsMobile(),
   mobileView: 'code',
   showMobileFileBar: false,
+  mobileHeightVh: Math.min(100, Math.max(10, Number(params.get('mobileHeightVh')) || 100)),
 });
 
 // 监听窗口大小变化，更新移动端状态
@@ -176,4 +195,5 @@ syncStoreToUrl([
   'excludeTools',
   'codeSize',
   'theme',
+  'mobileHeightVh',
 ]);

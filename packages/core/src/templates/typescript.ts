@@ -27,8 +27,8 @@ const { layer } = window['layui'];
 const importMap = `
 {
   "imports": {
-    "layui": "https://esm.sh/layui@2.13.9",
-    "layui/": "https://esm.sh/layui@2.13.9/"
+    "layui": "https://cdn.jsdmirror.com/npm/layui@2.13.9/+esm",
+    "layui/": "https://cdn.jsdmirror.com/npm/layui@2.13.9/"
   }
 }
 `.trim();

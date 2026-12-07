@@ -61,10 +61,11 @@ const toggleMobileFileBar = () => {
 
 <style scoped lang="less">
 .codeplayer-toolbar {
-  height: 36px;
-  min-height: 36px;
+  height: 40px;
+  min-height: 40px;
   box-sizing: border-box;
-  padding: 0 4px;
+  padding: 0 6px;
+  gap: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -81,10 +82,11 @@ const toggleMobileFileBar = () => {
     align-items: center;
     gap: @gap-1;
     .vertical-divider {
-      width: 0;
-      height: 15px;
-      margin: 0 6px;
-      border-right: 1px solid var(--codeplayer-tertiary-color);
+      width: 1px;
+      height: 16px;
+      margin: 0 4px;
+      background-color: var(--codeplayer-border-color);
+      opacity: 0.8;
     }
   }
   .mobile-menu-btn {
@@ -118,6 +120,13 @@ const toggleMobileFileBar = () => {
   .mobile-menu-btn {
     width: 34px;
     height: 34px;
+  }
+  // 移动端工具栏位于页面最底部：为手势条 / home indicator 预留安全区，
+  // 避免图标被系统手势条遮挡而看起来"消失/不可点"
+  .codeplayer-toolbar {
+    height: auto;
+    min-height: 36px;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
 </style>

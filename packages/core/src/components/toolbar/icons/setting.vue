@@ -108,11 +108,21 @@ const initSettingMenu = () => {
     aria-haspopup="menu"
     tabindex="0"
   >
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18">
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
       <path
-        fill="currentColor"
-        d="M8 4H21V6H8V4ZM3 3.5H6V6.5H3V3.5ZM3 10.5H6V13.5H3V10.5ZM3 17.5H6V20.5H3V17.5ZM8 11H21V13H8V11ZM8 18H21V20H8V18Z"
-      ></path>
+        d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.24a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.24a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.24a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.24a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+      />
+      <circle cx="12" cy="12" r="3" />
     </svg>
   </div>
 </template>
@@ -160,23 +170,12 @@ const initSettingMenu = () => {
     }
     &.menu-hr {
       height: 0;
-      border-bottom: 1px solid @border-color;
+      border-bottom: 1px solid var(--codeplayer-border-color);
       &:hover {
         background-color: transparent !important;
       }
     }
-    &.menu-ul::after {
-      content: '＞';
-      width: 16px;
-      height: 16px;
-      transform: translateX(10px);
-    }
-    &.arrow-active-item::after {
-      content: '✓';
-      width: 16px;
-      height: 16px;
-      transform: translateX(10px);
-    }
+    // 二级菜单箭头 / 激活对勾用 CSS 图形绘制（见 mac 主题），不再使用文本字形
   }
 }
 
@@ -190,49 +189,103 @@ const initSettingMenu = () => {
 }
 
 /**
- * mac主题色
+ * mac 主题：柔和悬停态 + CSS 图形箭头/对勾
  */
 .codeplayer-theme-mac {
   color: var(--codeplayer-menu-color);
   font-size: 13px;
   margin: 0;
-  padding: 5px 4px;
-  border-radius: 5px;
+  padding: 6px;
+  min-width: 200px;
+  border-radius: 10px;
+  border: 1px solid var(--codeplayer-border-color);
   background-color: var(--codeplayer-float-bgc);
   box-shadow: var(--codeplayer-menu-shadow);
+  animation: cp-menu-in 0.14s ease;
+
   li {
-    padding: 2.5px 20px 2.5px 20px;
-    width: 200px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    border-radius: 3px;
-    &:hover {
-      color: @text-color-white;
-      background-color: @brand;
-      cursor: pointer;
+    gap: 16px;
+    height: 28px;
+    padding: 0 10px;
+    width: auto;
+    min-width: 190px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition:
+      background-color 0.12s ease,
+      color 0.12s ease;
+
+    p {
+      margin: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
+
+    &:hover {
+      color: var(--codeplayer-main-color);
+      background-color: var(--codeplayer-hover-bgc);
+    }
+    &:active {
+      background-color: var(--codeplayer-active-bgc);
+    }
+
     &.skeleton {
-      padding: 2.5px 8px;
+      padding: 0 10px;
     }
     &.menu-hr {
-      border-bottom: 1px solid @border-color-hover;
+      height: 0;
+      border-bottom: none;
+      border-top: 1px solid var(--codeplayer-border-color);
       padding: 0;
-      width: 100%;
-      margin: 5px 0px;
+      width: auto;
+      min-width: 0;
+      margin: 6px 4px;
+      cursor: default;
+      &:hover {
+        background-color: transparent !important;
+      }
     }
     &.menu-disabled {
-      color: @text-color-disable;
+      color: var(--codeplayer-tertiary-color);
+      cursor: not-allowed;
       &:hover {
-        color: @text-color-disable;
-        background-color: @fill-gray-float;
+        color: var(--codeplayer-tertiary-color);
+        background-color: transparent;
       }
+    }
+    // 二级菜单箭头：CSS 画的小箭头（朝右）
+    &.menu-ul::after {
+      content: '';
+      width: 6px;
+      height: 6px;
+      flex-shrink: 0;
+      border-top: 1.5px solid currentColor;
+      border-right: 1.5px solid currentColor;
+      transform: rotate(45deg);
+      margin-left: auto;
+    }
+    // 激活态对勾：CSS 画的对勾
+    &.arrow-active-item::after {
+      content: '';
+      width: 9px;
+      height: 5px;
+      flex-shrink: 0;
+      border-left: 1.5px solid var(--codeplayer-brand);
+      border-bottom: 1.5px solid var(--codeplayer-brand);
+      transform: rotate(-45deg);
+      margin-left: auto;
     }
   }
   .codeplayer-active-menu-item {
-    color: @brand;
+    color: var(--codeplayer-brand);
+    &:hover {
+      color: var(--codeplayer-brand);
+    }
     &:active {
-      background-color: @brand-active;
+      background-color: var(--codeplayer-active-bgc);
     }
   }
   .codeplayer-not-active-menu-item {
@@ -240,17 +293,28 @@ const initSettingMenu = () => {
   }
 }
 
+@keyframes cp-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 // 移动端菜单样式适配
 @media screen and (max-width: 768px) {
   .codeplayer-theme-mac {
-    font-size: 12px;
-    padding: 4px 3px;
+    font-size: 13px;
+    padding: 5px;
     max-width: calc(100vw - 16px);
     li {
-      padding: 4px 12px;
       width: auto;
-      min-width: 100px;
+      min-width: 120px;
       max-width: calc(100vw - 24px);
+      height: 32px;
     }
   }
   .codeplayer-right-menu-list {

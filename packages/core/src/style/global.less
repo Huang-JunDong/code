@@ -7,15 +7,16 @@
 
 .codeplayer-message {
   position: fixed;
-  top: 24px;
+  top: 16px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 4px 12px;
-  font-size: 12px;
+  padding: 7px 16px;
+  font-size: 13px;
   color: var(--codeplayer-brand);
   background-color: @brand-light-bg;
   border: 1px solid @brand-light-border;
-  border-radius: 4px;
+  border-radius: var(--codeplayer-radius-md);
+  box-shadow: var(--codeplayer-shadow-md);
   z-index: 99999;
 }
 
@@ -45,6 +46,8 @@
   width: 100vw;
   height: 100vh;
   background-color: @bg-mask;
+  // 玻璃遮罩：轻微模糊衬出对话框层次
+  backdrop-filter: blur(2px);
   z-index: 999999;
   .codeplayer-dialog {
     position: absolute;
@@ -53,47 +56,62 @@
     top: 100px;
     left: 50%;
     transform: translateX(-50%);
-    background-color: @bg-white;
-    border-radius: 4px;
-    padding: 16px;
+    // 用主题令牌替代硬编码白色：修复暗色主题下对话框白底问题
+    background-color: var(--codeplayer-float-bgc, @bg-white);
+    color: var(--codeplayer-main-color);
+    border: 1px solid var(--codeplayer-border-color);
+    border-radius: var(--codeplayer-radius-xl);
+    box-shadow: var(--codeplayer-shadow-lg);
+    padding: 20px;
     .codeplayer-dialog-title {
       margin: 0 0 12px 0;
       line-height: 24px;
+      font-size: 15px;
+      font-weight: 600;
     }
     .codeplayer-dialog-close {
-      color: @neutral-9;
+      color: var(--codeplayer-text-secondary);
       cursor: pointer;
       position: absolute;
-      height: 24px;
-      top: 16px;
-      right: 16px;
+      width: 28px;
+      height: 28px;
+      top: 14px;
+      right: 14px;
       display: flex;
       align-items: center;
       justify-content: center;
+      border-radius: var(--codeplayer-radius-md);
+      transition:
+        background-color var(--codeplayer-transition),
+        color var(--codeplayer-transition);
       &:hover {
-        color: var(--codeplayer-brand);
+        color: var(--codeplayer-main-color);
+        background-color: var(--codeplayer-hover-bgc);
       }
       &:active {
         color: var(--codeplayer-brand-active);
       }
     }
     .codeplayer-dialog-content {
-      color: @neutral-9;
+      color: var(--codeplayer-menu-color);
       font-size: 14px;
+      line-height: 22px;
     }
     .codeplayer-dialog-buttons {
       display: flex;
       justify-content: flex-end;
-      margin-top: 16px;
+      margin-top: 18px;
       button {
         box-sizing: border-box;
         cursor: pointer;
-        padding: @gap-1 @gap-3;
+        padding: 0 16px;
+        height: 32px;
+        font-size: 13px;
       }
       .codeplayer-dialog-button-cancel {
         margin-right: 8px;
         background-color: @fill;
-        border-radius: 4px;
+        border-radius: var(--codeplayer-radius-md);
         border: none;
         &:hover {
           background-color: @fill-hover;
@@ -105,7 +123,7 @@
       .codeplayer-dialog-button-confirm {
         margin-right: 8px;
         background-color: var(--codeplayer-brand);
-        border-radius: 4px;
+        border-radius: var(--codeplayer-radius-md);
         color: @text-color-white;
         border: none;
         &:hover {

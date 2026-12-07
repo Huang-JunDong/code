@@ -512,7 +512,7 @@ onUnmounted(() => {
 <style lang="less">
 .codeplayer-ai-panel {
   position: fixed;
-  top: 36px;
+  top: 40px;
   right: -420px;
   width: 400px;
   bottom: 0;
@@ -532,7 +532,7 @@ onUnmounted(() => {
   @media (max-width: 768px) {
     width: 100vw;
     right: -100vw;
-    top: 76px;
+    top: 80px;
     z-index: 1600; // 高于移动端文件抽屉(1000)
     &.open {
       right: 0;

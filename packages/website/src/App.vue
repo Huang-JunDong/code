@@ -15,7 +15,7 @@
           @click="selectType(type)" 
           :class="{ selected: type === currentAppType }"
         >
-          <span class="type-icon">{{ getTypeIcon(type) }}</span>
+          <span class="type-icon"><TypeIcon :type="type" /></span>
           <span class="type-name">{{ type }}</span>
           <svg v-if="type === currentAppType" class="check-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
             <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
@@ -32,6 +32,7 @@
 </template>
 
 <script setup lang="ts">
+import TypeIcon from './components/TypeIcon.vue';
 import OnlineEditor, {
   OnlineEditorOptions,
   AppType,
@@ -69,19 +70,6 @@ const isMobile = ref(window.innerWidth < MOBILE_BREAKPOINT);
 
 const handleResize = () => {
   isMobile.value = window.innerWidth < MOBILE_BREAKPOINT;
-};
-
-const getTypeIcon = (type: string) => {
-  const icons: Record<string, string> = {
-    vue3: '🟢',
-    vue2: '🟩',
-    react: '⚛️',
-    solid: '💠',
-    svelte: '🔥',
-    ts: '🔷',
-    js: '🟨'
-  };
-  return icons[type] || '📄';
 };
 
 const urlParams = new URLSearchParams(window.location.search);
@@ -160,7 +148,7 @@ onUnmounted(() => {
 
 <style scoped lang="less">
 @mobile-breakpoint: 768px;
-@toolbar-height: 36px;
+@toolbar-height: 40px;
 
 :global(body.codeplayer-theme-light) .app-type-switcher {
   --website-switcher-hover-bgc: rgba(0, 0, 0, 0.05);
@@ -188,26 +176,33 @@ onUnmounted(() => {
 }
 
 .switcher-trigger {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  padding: 4px 10px;
+  height: 28px;
+  padding: 0 12px;
+  background: var(--codeplayer-float-bgc, #ffffff);
+  border: 1px solid var(--codeplayer-border-color, #e1e4e8);
+  border-radius: 999px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.18s ease,
+    color 0.18s ease;
   font-size: 13px;
   color: var(--codeplayer-text-secondary, #666);
 
   &:hover {
-    background-color: var(--website-switcher-hover-bgc, rgba(0, 0, 0, 0.05));
+    border-color: var(--codeplayer-brand, #0969da);
     color: var(--codeplayer-main-color, #333);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
   }
 
   &.active {
-    background-color: var(--website-switcher-hover-bgc, rgba(0, 0, 0, 0.05));
-    color: var(--codeplayer-brand, #0969da);
+    border-color: var(--codeplayer-brand, #0969da);
+    background-color: var(--codeplayer-hover-bgc, rgba(0, 0, 0, 0.04));
   }
 
   .label {
@@ -236,32 +231,38 @@ onUnmounted(() => {
 
 .type-list {
   position: absolute;
-  top: calc(@toolbar-height + 4px);
+  top: calc(@toolbar-height + 6px);
   left: 50%;
   transform: translateX(-50%);
   background: var(--codeplayer-float-bgc, #ffffff);
   border: 1px solid var(--codeplayer-border-color, #e1e4e8);
-  border-radius: 8px;
+  border-radius: 10px;
   box-shadow: var(--website-switcher-shadow, 0 8px 24px rgba(0, 0, 0, 0.12));
-  padding: 4px;
+  padding: 6px;
   list-style: none;
-  min-width: 140px;
+  min-width: 168px;
 
   li {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
+    gap: 10px;
+    padding: 8px 10px;
     cursor: pointer;
-    border-radius: 4px;
+    border-radius: 6px;
     font-size: 13px;
     color: var(--codeplayer-main-color, #333);
-    transition: all 0.15s ease;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
 
     .type-icon {
-      font-size: 14px;
       width: 18px;
-      text-align: center;
+      height: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border-radius: 5px;
     }
 
     .type-name {
@@ -282,6 +283,7 @@ onUnmounted(() => {
     &.selected {
       background-color: var(--website-switcher-hover-bgc, rgba(0, 0, 0, 0.05));
       color: var(--codeplayer-brand, #0969da);
+
     }
   }
 }
@@ -308,11 +310,15 @@ onUnmounted(() => {
 // 移动端样式
 .app-type-switcher.is-mobile {
   left: auto;
-  right: 70px;
+  right: 12px;
   transform: none;
+  // 与移动端 tabs 行（40px）同高：选择器才能在该行内垂直居中
+  // （此前固定 36px，在 40px 行里中心偏上 3px，看起来没有对齐）
+  height: 40px;
 
   .switcher-trigger {
-    padding: 4px 8px;
+    height: 28px;
+    padding: 0 10px;
     gap: 4px;
 
     .label {
@@ -330,19 +336,19 @@ onUnmounted(() => {
   }
 
   .type-list {
-    left: 0;
-    right: auto;
+    left: auto;
+    right: 0;
     transform: none;
-    min-width: 120px;
+    top: 46px;
+    min-width: 136px;
 
     li {
       padding: 8px 10px;
-      gap: 6px;
-      font-size: 12px;
+      gap: 8px;
 
       .type-icon {
-        font-size: 12px;
         width: 16px;
+        height: 16px;
       }
 
       .check-icon {

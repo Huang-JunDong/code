@@ -1,3 +1,4 @@
+// 工具栏图标按钮基类：统一的 hover 环 / 按压反馈 / 键盘焦点态
 .toolbar-icon {
   color: var(--codeplayer-text-secondary);
   cursor: pointer;
@@ -5,15 +6,33 @@
   align-items: center;
   justify-content: center;
   position: relative;
-  width: 24px;
-  height: 24px;
-  border-radius: @border-radius-small;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  transition:
+    background-color var(--codeplayer-transition),
+    color var(--codeplayer-transition),
+    transform 0.12s ease;
+  // 允许宿主页面深链聚焦时不出现难看的默认 outline，仅键盘操作时显示
+  outline: none;
   &:hover {
-    color: var(--codeplayer-brand-hover);
-    // background-color: @fill;
+    background-color: var(--codeplayer-icon-hover-bgc);
+    color: var(--codeplayer-main-color);
   }
   &:active {
-    color: var(--codeplayer-brand-active);
-    // background-color: @fill;
+    background-color: var(--codeplayer-active-bgc);
+    color: var(--codeplayer-main-color);
+    transform: scale(0.9);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--codeplayer-brand);
+    outline-offset: 1px;
+  }
+  &.active {
+    color: var(--codeplayer-brand);
+    background-color: var(--codeplayer-icon-hover-bgc);
+  }
+  svg {
+    display: block;
   }
 }

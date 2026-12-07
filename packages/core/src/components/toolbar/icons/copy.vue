@@ -27,25 +27,17 @@ onMounted(() => {
   );
 });
 
-const copied = ref(false);
-let timer: any;
-
+// 复制成功反馈与"复制链接"保持一致：统一走顶部 message 提示
 async function copyCode() {
-  if (timer) {
-    clearTimeout(timer);
-  }
+  const code = store.files[store.activeFile]?.code || '';
   try {
-    const code = store.files[store.activeFile]?.code || '';
     await navigator.clipboard.writeText(code);
-    copied.value = true;
-    timer = setTimeout(() => {
-      copied.value = false;
-    }, 3000);
+    message('已将代码复制至剪切板', { type: 'success' });
   } catch (error) {
     // 非 HTTPS 环境或权限被拒绝时降级为 execCommand
     try {
       const textarea = document.createElement('textarea');
-      textarea.value = store.files[store.activeFile]?.code || '';
+      textarea.value = code;
       textarea.style.position = 'fixed';
       textarea.style.opacity = '0';
       document.body.appendChild(textarea);
@@ -53,10 +45,7 @@ async function copyCode() {
       const ok = document.execCommand('copy');
       textarea.remove();
       if (!ok) throw new Error('execCommand copy failed', { cause: error });
-      copied.value = true;
-      timer = setTimeout(() => {
-        copied.value = false;
-      }, 3000);
+      message('已将代码复制至剪切板', { type: 'success' });
     } catch {
       message('复制失败: ' + String((error as Error)?.message || error), { type: 'danger' });
     }
@@ -68,54 +57,31 @@ async function copyCode() {
   <div
     v-if="!store.excludeTools.includes('copy')"
     ref="reference"
-    class="toolbar-icon copy-code-icon"
+    class="toolbar-icon"
     role="button"
-    :aria-label="copied ? '已复制' : '复制代码'"
+    aria-label="复制代码"
     tabindex="0"
     @click="copyCode"
     @keydown.enter="copyCode"
     @keydown.space.prevent="copyCode"
   >
-    <div v-if="copied" class="copied-box">
-      <span>已复制</span>
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16">
-        <path
-          fill="currentColor"
-          d="M10.0007 15.1709L19.1931 5.97852L20.6073 7.39273L10.0007 17.9993L3.63672 11.6354L5.05093 10.2212L10.0007 15.1709Z"
-        ></path>
-      </svg>
-    </div>
-    <svg v-else xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="15">
-      <path
-        fill="currentColor"
-        d="M7 6V3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3v3c0 .552-.45 1-1.007 1H4.007A1.001 1.001 0 0 1 3 21l.003-14c0-.552.45-1 1.006-1H7zM5.002 8L5 20h10V8H5.002zM9 6h8v10h2V4H9v2zm-2 5h6v2H7v-2zm0 4h6v2H7v-2z"
-      />
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <rect width="13" height="13" x="8.5" y="8.5" rx="2.5" />
+      <path d="M5 16c-1.1 0-2-.9-2-2V5a2 2 0 0 1 2-2h9c1.1 0 2 .9 2 2" />
     </svg>
   </div>
 </template>
 
 <style scoped lang="less">
 @import './icon.less';
-
-.copy-code-icon {
-  width: auto;
-  font-size: 12px;
-  white-space: nowrap;
-  flex-wrap: nowrap;
-  padding: 4px 8px;
-  &:hover {
-    color: var(--codeplayer-text-secondary);
-  }
-  &:active {
-    color: var(--codeplayer-text-secondary);
-  }
-}
-.copied-box {
-  display: flex;
-  align-items: center;
-  color: var(--codeplayer-brand);
-  padding: 0 4px 0 6px;
-  cursor: pointer;
-  user-select: none;
-}
 </style>

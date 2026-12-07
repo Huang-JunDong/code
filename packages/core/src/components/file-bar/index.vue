@@ -172,17 +172,18 @@ const newFileError = computed(() => {
     position: relative;
 
     .files-head {
-      height: 28px;
+      min-height: 36px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 4px;
-      color: var(--codeplayer-text-secondary);
-      font-weight: 500;
+      padding: 8px 10px 4px 14px;
+      color: var(--codeplayer-main-color);
+      font-weight: 600;
       font-size: 12px;
+      letter-spacing: 0.5px;
       user-select: none;
       .files-head-left {
-        font-size: 14px;
+        font-size: 12px;
         line-height: 20px;
       }
       .files-head-right {
