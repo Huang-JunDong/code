@@ -42,13 +42,12 @@ const appVue = `
 </style>
 `.trim();
 
-// vue 版本必须与 arco 包内引用的 vue（jsdelivr 预解析为 3.5.44）一致，避免双 Vue 实例
 const importMap = `
 {
   "imports": {
-    "vue": "https://cdn.jsdmirror.com/npm/vue@3.5.44/+esm",
-    "@arco-design/web-vue": "https://cdn.jsdmirror.com/npm/@arco-design/web-vue@2.59.0/+esm",
-    "@arco-design/web-vue/": "https://cdn.jsdmirror.com/npm/@arco-design/web-vue@2.59.0/"
+    "vue": "https://esm.sh/vue@3.5.47",
+    "@arco-design/web-vue": "https://esm.sh/@arco-design/web-vue@2.59.0?deps=vue@3.5.47",
+    "@arco-design/web-vue/": "https://esm.sh/@arco-design/web-vue@2.59.0/"
   }
 }
 `.trim();

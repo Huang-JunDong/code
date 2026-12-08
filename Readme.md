@@ -263,8 +263,8 @@ traverseDirectory(distDir);
 | 类别 | 资源 | 策略 |
 | --- | --- | --- |
 | 工具链（编辑器能力） | TypeScript 编译器、Svelte 编译器、eruda 调试工具 | **已完全本地化**：全部打包进组件产物（按需分块加载），离线可用，无 CDN 供应链风险 |
-| Solid 编译插件 | babel-preset-solid | **CDN 加载（jsdmirror 镜像）**：该包与打包后的 Babel 存在结构性冲突无法本地化，从国内可达的 jsdmirror 镜像按需加载 ESM 版 |
-| 预览运行时依赖 | import-map.json 中的 vue / arco / antd / element-ui 等框架库 | **保留 CDN（默认 jsdmirror 镜像，历史项目可能为 esm.sh），可自由编辑替换**：这是 Playground 的核心机制——预览运行的框架版本由用户通过 `import-map.json` 控制，内置本地包会破坏"用户自选版本"的能力。jsdmirror 为国内可达的 jsDelivr 镜像 |
+| Solid 编译插件 | babel-preset-solid | **CDN 加载（esm.sh）**：该包与打包后的 Babel 存在结构性冲突无法本地化，按需从 esm.sh 加载 ESM 版 |
+| 预览运行时依赖 | import-map.json 中的 vue / arco / antd / element-ui 等框架库 | **保留 CDN（esm.sh），可自由编辑替换**：这是 Playground 的核心机制——预览运行的框架版本由用户通过 `import-map.json` 控制，内置本地包会破坏"用户自选版本"的能力 |
 | 任意 npm 包类型提示 | Volar worker 按需从 jsDelivr 拉取 npm 包的 .d.ts（ATA） | **保留远程（渐进增强）**：包集合无法穷举打包；离线/被拦截时静默降级为无类型提示，不影响编辑与运行 |
 
 如需完全内网部署：将 import-map.json 中的 CDN 地址替换为你内网镜像（该文件在文件栏可直接编辑），并接受类型提示降级或自建 fs provider。

@@ -53,13 +53,12 @@ export default {
 </style>
 `.trim();
 
-// vue 版本必须与 element-ui 包内引用的 vue（jsdelivr 预解析为 2.7.14）一致，避免双 Vue 实例
 const importMap = `
 {
   "imports": {
-    "vue": "https://cdn.jsdmirror.com/npm/vue@2.7.14/+esm",
-    "element-ui": "https://cdn.jsdmirror.com/npm/element-ui@2.15.14/+esm",
-    "element-ui/": "https://cdn.jsdmirror.com/npm/element-ui@2.15.14/"
+    "vue": "https://esm.sh/vue@2.7.16",
+    "element-ui": "https://esm.sh/element-ui@2.15.14?deps=vue@2.7.16",
+    "element-ui/": "https://esm.sh/element-ui@2.15.14/"
   }
 }
 `.trim();

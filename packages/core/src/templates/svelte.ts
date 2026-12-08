@@ -153,8 +153,6 @@ h1 {
 }
 `.trim();
 
-// svelte 5 npm 包发布的是源码（无浏览器可用打包产物），jsdelivr 无法按子路径产出 ESM：
-// svelte 模板仍依赖 esm.sh（受限网络下不可用，其余模板不受影响）
 const importMap = `
 {
   "imports": {

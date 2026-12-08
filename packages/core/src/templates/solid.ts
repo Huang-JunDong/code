@@ -145,15 +145,11 @@ h1 {
 }
 `.trim();
 
-// solid-js/web、store、html 为编译产物固定子路径依赖：前缀映射无法追加 +esm，需逐个显式映射
 const importMap = `
 {
   "imports": {
-    "solid-js": "https://cdn.jsdmirror.com/npm/solid-js@1.9.20/+esm",
-    "solid-js/web": "https://cdn.jsdmirror.com/npm/solid-js@1.9.20/web/+esm",
-    "solid-js/store": "https://cdn.jsdmirror.com/npm/solid-js@1.9.20/store/+esm",
-    "solid-js/html": "https://cdn.jsdmirror.com/npm/solid-js@1.9.20/html/+esm",
-    "solid-js/": "https://cdn.jsdmirror.com/npm/solid-js@1.9.20/"
+    "solid-js": "https://esm.sh/solid-js@1.9.20",
+    "solid-js/": "https://esm.sh/solid-js@1.9.20/"
   }
 }
 `.trim();
