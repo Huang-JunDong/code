@@ -1,11 +1,6 @@
 <template>
   <div class="codeplayer-monaco-editor-outer">
     <div ref="containerRef" class="codeplayer-monaco-editor"></div>
-    <div class="code-tools">
-      <!-- format 按钮此前未检查 excludeTools（copy 组件内部已自查） -->
-      <FormatIcon v-if="!store.excludeTools.includes('format')" @click="formatCode" />
-      <CopyIcon />
-    </div>
   </div>
 </template>
 
@@ -18,9 +13,7 @@ import { loadGrammars } from './tm-grammars';
 import { darkPlus, lightPlus } from './themes';
 import { store } from '@/store';
 import { getFileLanguage, getFileExtraName } from '@/compiler';
-import CopyIcon from '@/components/toolbar/icons/copy.vue';
 import { aiSelection } from '@/ai/selection';
-import FormatIcon from '@/components/toolbar/icons/format.vue';
 
 const containerRef = ref<HTMLDivElement>();
 const ready = ref(false);
@@ -34,10 +27,6 @@ const tempHtmlModel = shallowRef<monaco.editor.ITextModel | null>(null);
 const tempJsonModel = shallowRef<monaco.editor.ITextModel | null>(null);
 
 initMonaco(store);
-
-const formatCode = () => {
-  editor.value?.getAction('editor.action.formatDocument')?.run();
-};
 
 const lang = computed(() =>
   ['css', 'less', 'sass', 'scss'].includes(getFileExtraName(store.activeFile))
@@ -303,51 +292,6 @@ onBeforeUnmount(() => {
   // 配合主题的 widget.shadow 让右键菜单与编辑器背景有明确区分
   :deep(.monaco-menu) {
     border: 1px solid var(--vscode-menu-border, #454545);
-  }
-  .code-tools {
-    position: absolute;
-    right: 8px;
-    top: 8px;
-    z-index: 999;
-    display: none;
-    // 玻璃胶囊：半透明浮层 + 毛玻璃 + 细描边，替代原先的直角拼接块
-    background-color: var(--codeplayer-float-bgc);
-    background-color: color-mix(in srgb, var(--codeplayer-float-bgc) 72%, transparent);
-    backdrop-filter: blur(10px);
-    border: 1px solid var(--codeplayer-border-color);
-    border-radius: var(--codeplayer-radius-lg);
-    box-shadow: var(--codeplayer-shadow-sm);
-    overflow: hidden;
-
-    :deep(.toolbar-icon) {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background-color: transparent;
-      box-shadow: none;
-      border-radius: 0;
-      cursor: pointer;
-      width: 30px;
-      height: 30px;
-      &:hover {
-        background-color: var(--codeplayer-hover-bgc);
-        color: var(--codeplayer-main-color);
-      }
-    }
-    :deep(.toolbar-icon:first-child) {
-      border-radius: 0;
-    }
-  }
-  &:hover {
-    .code-tools {
-      display: flex;
-    }
-  }
-  // 触屏设备无 hover：工具条常显（格式化/复制）
-  @media (hover: none) {
-    .code-tools {
-      display: flex;
-    }
   }
 }
 </style>

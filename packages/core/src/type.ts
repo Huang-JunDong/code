@@ -1,4 +1,4 @@
-export type Control = 'refresh' | 'copy' | 'share' | 'docs' | 'github' | 'format' | 'console';
+export type Control = 'refresh' | 'copy' | 'share' | 'docs' | 'github' | 'console';
 
 /**
  * 支持的应用类型

@@ -145,7 +145,7 @@ type AppType = 'vue' | 'vue2' | 'vue3' | 'react' | 'svelte' | 'solid' | 'html' |
 ### Control 类型
 
 ```typescript
-type Control = 'refresh' | 'copy' | 'share' | 'docs' | 'github' | 'format' | 'console';
+type Control = 'refresh' | 'copy' | 'share' | 'docs' | 'github' | 'console';
 ```
 
 ## 🏗️ 生产环境构建（Worker 兼容）

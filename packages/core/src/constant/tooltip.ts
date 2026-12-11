@@ -9,7 +9,6 @@ export const TooltipText = {
   RefreshWebPreview: '刷新预览',
 
   CopyCode: '复制代码到剪贴板',
-  FormatCode: '格式化代码',
   Share: '分享页面',
   Docs: '查看 Code 文档',
   Github: '在 GitHub 上查看 Code',
