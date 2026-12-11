@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseAiReply, isValidTargetFilename } from './parse';
+import { parseAiReply, isValidTargetFilename, parseMessageSegments } from './parse';
 
 describe('parseAiReply 代码块解析', () => {
   it('解析「```lang:文件名」形式的代码块', () => {
@@ -57,5 +57,36 @@ describe('isValidTargetFilename', () => {
     expect(isValidTargetFilename('my file.js')).toBe(false);
     expect(isValidTargetFilename('noext')).toBe(false);
     expect(isValidTargetFilename('')).toBe(false);
+  });
+
+  it('文件名规则与文件栏一致：文件栏不允许创建的文件类型，AI 也不能写入', () => {
+    expect(isValidTargetFilename('说明.md')).toBe(false);
+    expect(isValidTargetFilename('main.py')).toBe(false);
+    expect(isValidTargetFilename('README')).toBe(false);
+    expect(isValidTargetFilename('.hidden.ts')).toBe(false);
+    expect(isValidTargetFilename('a..b.ts')).toBe(false);
+  });
+
+  it('文件栏允许的名字 AI 也能写入（扩展名不区分大小写）', () => {
+    expect(isValidTargetFilename('index(1).ts')).toBe(true);
+    expect(isValidTargetFilename('a+b.ts')).toBe(true);
+    expect(isValidTargetFilename('index.module.CSS')).toBe(true);
+  });
+});
+
+describe('parseMessageSegments 流式标记', () => {
+  it('消息已结束（被停止 / 出错）时，未闭合的围栏是普通代码块，不再显示成"生成中"', () => {
+    const segs = parseMessageSegments('```js:half.js\nexport const half = 1;', false);
+    expect(segs[0]).toMatchObject({ type: 'code', filename: 'half.js' });
+    expect((segs[0] as { streaming?: boolean }).streaming).toBeUndefined();
+  });
+
+  it('无文件名的示例块照常识别（带中文文件名也能识别）', () => {
+    const segs = parseMessageSegments(
+      '说明\n```js\nconsole.log(1);\n```\n```ts:组件.工具.ts\nexport const a = 1;\n```'
+    );
+    expect(segs[1]).toMatchObject({ type: 'code', filename: '' });
+    // segs[2] 是两个代码块之间的空行文本
+    expect(segs[3]).toMatchObject({ type: 'code', filename: '组件.工具.ts' });
   });
 });

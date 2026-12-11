@@ -281,7 +281,8 @@ watch(
     :class="{ 'is-mobile': store.isMobile, 'no-toolbar': !store.showToolbar }"
   >
     <Toolbar v-if="store.showToolbar" />
-    <AiPanel @close="() => {}" />
+    <!-- AI 面板常驻挂载（关闭态停在屏幕外）；被 excludeTools 排除时不渲染 -->
+    <AiPanel v-if="!store.excludeTools.includes('ai')" @close="() => {}" />
     <!-- 移动端布局 -->
     <template v-if="store.isMobile">
       <!-- 移动端选项卡 -->

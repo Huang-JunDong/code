@@ -1,5 +1,6 @@
 // AI 聊天流式客户端：OpenAI 兼容（含各家兼容模式）与 Anthropic 两种协议
-// 可靠性：连接/响应 30s 超时、流式空闲 60s 超时、未收到任何增量时自动重试一次
+// 可靠性：连接 30s 超时（收到响应头即解除）、流式空闲 60s 超时、
+// 未收到任何数据且错误可重试时自动重试一次
 import type { AiApiKind } from './providers';
 
 export interface AiChatMessageParam {
@@ -18,13 +19,98 @@ export interface AiStreamOptions {
   onDelta: (text: string) => void;
 }
 
+/** 服务商返回非 2xx 状态码；status 供调用方判断是否值得重试 */
+export interface AiHttpError extends Error {
+  status: number;
+}
+
+/** name 固定为 TimeoutError：连接超时 / 流式空闲超时 */
+export interface AiTimeoutError extends Error {
+  name: 'TimeoutError';
+}
+
 const CONNECT_TIMEOUT = 30000;
 const IDLE_TIMEOUT = 60000;
 
-export interface AiStreamCallbacks {
+interface AiStreamCallbacks {
   onDelta: (text: string) => void;
-  /** 空闲计时器刷新（流式期间有数据到达时调用） */
+  /** 收到响应头：连接已建立，连接超时解除、空闲计时开始 */
+  onConnected: () => void;
+  /** 收到任意数据（含 SSE 注释、思考过程等非正文事件）：刷新空闲计时 */
   onActivity: () => void;
+}
+
+/**
+ * 中止 fetch 时应当抛出的原因。
+ * signal.reason 是 abort(reason) 传入的对象；未传 reason 的中止（用户主动停止）
+ * 统一为 AbortError，调用方据此区分「用户停止」与「超时被掐断」。
+ */
+function abortReasonOf(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException('已中止', 'AbortError');
+}
+
+export function isAiHttpError(error: unknown): error is AiHttpError {
+  return error instanceof Error && (error as AiHttpError).status !== undefined;
+}
+
+export function isAiTimeoutError(error: unknown): error is AiTimeoutError {
+  return error instanceof Error && error.name === 'TimeoutError';
+}
+
+function timeoutError(message: string): AiTimeoutError {
+  const e = new Error(message) as AiTimeoutError;
+  e.name = 'TimeoutError';
+  return e;
+}
+
+function httpError(status: number, detail: string): AiHttpError {
+  const e = new Error(`请求失败（${status}）：${detail}`) as AiHttpError;
+  e.name = 'AiHttpError';
+  e.status = status;
+  return e;
+}
+
+/** 4xx 中只有 408/429 值得原样重试；其余（密钥错误、参数错误等）重试只会再失败一次 */
+function isRetryable(error: unknown): boolean {
+  return !isAiHttpError(error) || error.status === 408 || error.status === 429;
+}
+
+/** 从服务商的错误响应体里提取可读信息（各家字段命名不一），提取不到再回退为原始文本 */
+async function errorDetail(response: Response): Promise<string> {
+  let text: string;
+  try {
+    text = (await response.text()).slice(0, 2000);
+  } catch {
+    return response.statusText || '请求失败';
+  }
+  try {
+    const json = JSON.parse(text);
+    const message =
+      json?.error?.message ??
+      json?.message ??
+      (typeof json?.error === 'string' ? json.error : null) ??
+      json?.msg;
+    if (typeof message === 'string' && message.trim()) return message.trim().slice(0, 300);
+  } catch {
+    // 非 JSON 响应体
+  }
+  return text.trim().slice(0, 300) || response.statusText || '请求失败';
+}
+
+/** 把异常翻译成面向用户的提示（网络/跨域、超时、HTTP 错误） */
+export function describeAiError(error: unknown): string {
+  const err = error as Error | undefined;
+  if (!err) return '请求失败';
+  if (isAiTimeoutError(err) || isAiHttpError(err)) return err.message;
+  // fetch 的网络层失败统一表现为 TypeError（Failed to fetch / network error / Load failed），
+  // 无法区分断网与跨域被拦截，两种可能都提示出来
+  if (err instanceof TypeError || /fetch|network/i.test(err.message)) {
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    return offline
+      ? '当前浏览器处于离线状态，请检查网络后重试'
+      : '无法连接到模型服务商：网络不可达，或该服务商不允许浏览器直接跨域访问（可在配置中把接口地址换为中转网关）';
+  }
+  return err.message || String(error);
 }
 
 async function readSseStream(
@@ -41,14 +127,21 @@ async function readSseStream(
   while (true) {
     if (controller.signal.aborted) {
       reader.cancel().catch(() => {});
-      throw controller.signal.reason instanceof Error
-        ? controller.signal.reason
-        : new DOMException('已中止', 'AbortError');
+      throw abortReasonOf(controller.signal);
     }
-    const { done, value } = await reader.read();
-    if (done) break;
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch (error) {
+      // 中止 fetch 时，浏览器对"正在读取的响应体"抛出的是通用 AbortError，
+      // 而不是 abort(reason) 传入的原因。此处还原成真实原因（如超时），
+      // 否则调用方无法区分「用户主动停止」与「超时被掐断」
+      if (controller.signal.aborted) throw abortReasonOf(controller.signal);
+      throw error;
+    }
+    if (chunk.done) break;
     callbacks.onActivity();
-    buffer += decoder.decode(value, { stream: true });
+    buffer += decoder.decode(chunk.value, { stream: true });
 
     const lines = buffer.split('\n');
     buffer = lines.pop() ?? '';
@@ -71,13 +164,7 @@ async function readSseStream(
   return full;
 }
 
-function timeoutError(): Error {
-  const e = new Error('连接超时（30 秒无响应）');
-  e.name = 'TimeoutError';
-  return e;
-}
-
-/** 单次尝试：连接超时由 controller 触发，流式空闲由 idleTimer 触发 */
+/** 单次尝试：连接超时在收到响应头时解除，其后由空闲计时器接管 */
 async function streamOnce(
   options: AiStreamOptions,
   controller: AbortController,
@@ -85,9 +172,6 @@ async function streamOnce(
 ): Promise<string> {
   const { api, baseUrl, apiKey, model, messages } = options;
   const base = baseUrl.replace(/\/+$/, '');
-  const signal = controller.signal;
-
-  void signal; // signal 已通过 controller.signal 传递给 fetch
   const extractOpenai = (data: string): string | null => {
     const json = JSON.parse(data);
     return json?.choices?.[0]?.delta?.content ?? null;
@@ -98,13 +182,14 @@ async function streamOnce(
     return null;
   };
 
+  let response: Response;
   if (api === 'anthropic') {
     const system = messages
       .filter((m) => m.role === 'system')
       .map((m) => m.content)
       .join('\n');
     const chat = messages.filter((m) => m.role !== 'system');
-    const response = await fetch(`${base}/messages`, {
+    response = await fetch(`${base}/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -115,79 +200,87 @@ async function streamOnce(
       body: JSON.stringify({ model, system, messages: chat, max_tokens: 8192, stream: true }),
       signal: controller.signal,
     });
-    if (!response.ok) {
-      let detail: string;
-      try {
-        detail = (await response.text()).slice(0, 300);
-      } catch {
-        detail = response.statusText;
-      }
-      throw new Error(`请求失败（${response.status}）：${detail || response.statusText}`);
-    }
-    return readSseStream(response, controller, callbacks, extractAnthropic);
+  } else {
+    response = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ model, messages, stream: true }),
+      signal: controller.signal,
+    });
   }
-
-  const response = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({ model, messages, stream: true }),
-    signal: controller.signal,
-  });
+  // 连接已建立：从这一刻起"多久没收到数据"才是有效的超时依据
+  callbacks.onConnected();
   if (!response.ok) {
-    let detail: string;
-    try {
-      detail = (await response.text()).slice(0, 300);
-    } catch {
-      detail = response.statusText;
-    }
-    throw new Error(`请求失败（${response.status}）：${detail || response.statusText}`);
+    throw httpError(response.status, await errorDetail(response));
   }
-  return readSseStream(response, controller, callbacks, extractOpenai);
+  return readSseStream(
+    response,
+    controller,
+    callbacks,
+    api === 'anthropic' ? extractAnthropic : extractOpenai
+  );
 }
 
-/** 流式对话（带 30s 连接超时、60s 空闲超时、未收到增量时自动重试一次） */
+/**
+ * 流式对话。
+ * - 连接超时 30s：仅在收到响应头之前计时，长回答不会因为总耗时长而被掐断
+ * - 空闲超时 60s：连接建立后任意 60s 没有收到数据则中止（推理模型的思考事件同样算数据）
+ * - 自动重试：仅当本次尝试「一个字节都没收到」且错误可重试时，重试一次
+ */
 export async function streamChat(options: AiStreamOptions): Promise<string> {
   let attempt = 0;
-  let gotDelta: boolean;
 
   while (true) {
-    gotDelta = false;
     const controller = new AbortController();
     const relayAbort = () => controller.abort();
     options.signal.addEventListener('abort', relayAbort, { once: true });
 
-    const connectTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-      controller.abort(timeoutError());
+    // 本次尝试是否收到过任何数据：收到过说明服务商已在处理，不能再重试（会重复计费）
+    let received = false;
+    let connectTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      controller.abort(timeoutError('连接超时（30 秒内未收到响应）'));
     }, CONNECT_TIMEOUT);
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const armIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        controller.abort(timeoutError('响应中断（60 秒无数据）'));
+      }, IDLE_TIMEOUT);
+    };
 
     const callbacks: AiStreamCallbacks = {
-      onDelta: (text) => {
-        gotDelta = true;
-        options.onDelta(text);
+      onDelta: options.onDelta,
+      onConnected: () => {
+        if (connectTimer) {
+          clearTimeout(connectTimer);
+          connectTimer = null;
+        }
+        armIdle();
       },
       onActivity: () => {
-        if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-          const e = new Error('响应中断（60 秒无数据）');
-          e.name = 'TimeoutError';
-          controller.abort(e);
-        }, IDLE_TIMEOUT);
+        received = true;
+        armIdle();
       },
     };
 
     try {
       return await streamOnce(options, controller, callbacks);
     } catch (error) {
-      // 用户主动中止：直接抛出
-      if (options.signal.aborted) throw error;
-      // 未收到任何增量内容时不计入失败，允许自动重试一次（避免部分内容重复写入）
-      if (gotDelta || attempt >= 1) throw error;
+      // 计时器触发的中止：还原为真实原因（超时）。浏览器在流式读取阶段抛出的是
+      // 通用 AbortError，不还原就会被调用方当成"用户主动停止"而静默吞掉
+      const cause =
+        !options.signal.aborted &&
+        controller.signal.aborted &&
+        controller.signal.reason instanceof Error
+          ? controller.signal.reason
+          : error;
+      if (options.signal.aborted || received || attempt >= 1 || !isRetryable(cause)) {
+        throw cause;
+      }
       attempt++;
-      continue;
     } finally {
       options.signal.removeEventListener('abort', relayAbort);
       if (connectTimer) clearTimeout(connectTimer);

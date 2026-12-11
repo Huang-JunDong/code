@@ -1,4 +1,6 @@
 // AI 回复解析：从助手消息中提取带文件名的代码块与纯文本说明
+import { hasInvalidFilenameChar, hasSupportedExtension } from '@/utils/filename';
+
 export interface ParsedCodeBlock {
   /** 代码语言标注（可能为空） */
   lang: string;
@@ -17,12 +19,14 @@ export interface ParsedAiReply {
 // ```ts:main.ts  |  ```vue:src/App.vue  |  ```html:index.html
 const FENCED_BLOCK_RE = /```([\w+-]*)(?::([^`\n]+))?\n([\s\S]*?)```/g;
 
-/** 文件名合法性：平铺文件名（与文件栏一致），禁止路径穿越/目录分隔/空白 */
+/**
+ * 文件名合法性：平铺文件名，字符与扩展名规则与文件栏「新建/重命名」完全一致；
+ * 另外禁止隐藏文件与连续点号（`..` 路径穿越写法）
+ */
 export function isValidTargetFilename(name: string): boolean {
-  if (!name) return false;
-  if (/[\\/\s]/.test(name)) return false;
-  if (name.includes('..')) return false;
-  return /^[\w\u4e00-\u9fa5.-]+\.[A-Za-z0-9]+$/.test(name);
+  if (!name || hasInvalidFilenameChar(name)) return false;
+  if (name.startsWith('.') || name.includes('..')) return false;
+  return hasSupportedExtension(name);
 }
 
 export function parseAiReply(content: string): ParsedAiReply {
@@ -55,14 +59,18 @@ export type MessageSegment =
       code: string;
       /** 流式中尚未闭合的代码块 */
       streaming?: boolean;
+      /** 代码围栏未闭合（回答在此处仍在生成，或被中止 / 中断）——内容不完整，不可写入 */
+      incomplete?: boolean;
     };
 
 /**
  * 将助手消息拆分为文本段与代码段（聊天界面按段渲染）。
  * 与 parseAiReply 不同：无文件名的代码块也作为代码段渲染（带样式），
- * 且容忍流式传输中的未闭合代码围栏（尾部视作流式代码块）。
+ * 且在流式传输中容忍未闭合的代码围栏（尾部视作"仍在生成"的代码块）。
+ * streaming 为 false 时（已停止/已失败/已完成）未闭合的围栏只是普通代码块，
+ * 不能再显示成"生成中"。
  */
-export function parseMessageSegments(content: string): MessageSegment[] {
+export function parseMessageSegments(content: string, streaming = true): MessageSegment[] {
   const segments: MessageSegment[] = [];
   const re = /```([\w+-]*)(?::([^`\n]+))?\n([\s\S]*?)```/g;
   let last = 0;
@@ -93,15 +101,17 @@ export function parseMessageSegments(content: string): MessageSegment[] {
       if (before.trim()) segments.push({ type: 'text', text: before });
       const rest = tail.slice(fenceAt + 3);
       const nl = rest.indexOf('\n');
+      // 未闭合的围栏只有在该消息确实还在生成时才标记为"生成中"
       const header = (nl === -1 ? rest : rest.slice(0, nl)).trim();
       const code = nl === -1 ? '' : rest.slice(nl + 1);
-      const headerMatch = header.match(/^([\w+-]*)(?::([\w./-]+))?$/);
+      const headerMatch = header.match(/^([\w+-]*)(?::([^`\s]+))?$/);
       segments.push({
         type: 'code',
         lang: headerMatch?.[1] ?? '',
-        filename: headerMatch?.[2] ?? '',
+        filename: (headerMatch?.[2] ?? '').trim(),
         code,
-        streaming: true,
+        incomplete: true,
+        ...(streaming ? { streaming: true } : {}),
       });
     }
   }

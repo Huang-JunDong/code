@@ -1,19 +1,29 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onUnmounted, watch } from 'vue';
+import { ref, computed, nextTick, onUnmounted } from 'vue';
 import { aiStore, aiConfig, pushMessage, clearMessages } from '@/ai/store';
+import type { AiChatMessage } from '@/ai/store';
 import { getPreset } from '@/ai/providers';
-import { streamChat } from '@/ai/client';
-import { buildSystemPrompt, acceptChange, revertChanges } from '@/ai/apply';
-import { parseAiReply, parseMessageSegments } from '@/ai/parse';
+import { streamChat, describeAiError } from '@/ai/client';
+import type { AiChatMessageParam } from '@/ai/client';
+import {
+  buildSystemPrompt,
+  acceptChange,
+  revertChanges,
+  buildChangesFromBlocks,
+  isStale,
+} from '@/ai/apply';
+import { parseAiReply, parseMessageSegments, isValidTargetFilename } from '@/ai/parse';
 import type { MessageSegment } from '@/ai/parse';
-import { buildChangesFromBlocks } from '@/ai/apply';
+import { buildHistory } from '@/ai/history';
 import type { PendingFileChange } from '@/ai/diff';
 import { aiSelection, clearAiSelection } from '@/ai/selection';
 import { estimateTokens, formatTokens } from '@/ai/usage';
-import type { AiChatMessageParam } from '@/ai/client';
+import { dialog } from '@/utils';
 import ConfigModal from './config-modal.vue';
 
-const emit = defineEmits<{ (e: 'close'): void }>();
+type CodeSegment = Extract<MessageSegment, { type: 'code' }>;
+/** 渲染用代码段：reviewed 标记该代码块已由 diff 卡片代表，不再重复显示 */
+type RenderSegment = MessageSegment & { reviewed?: boolean };
 
 const input = ref('');
 const inputEl = ref<HTMLTextAreaElement>();
@@ -21,6 +31,8 @@ const messagesEl = ref<HTMLDivElement>();
 const copiedKey = ref('');
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 let abortController: AbortController | null = null;
+/** 本次请求是否由用户主动中止（点击停止 / 组件卸载） */
+let stoppedByUser = false;
 
 const suggestions = [
   '做一个支持拖拽排序的任务看板',
@@ -31,13 +43,55 @@ const suggestions = [
 const hasSelection = computed(() => aiSelection.text.length > 0);
 
 const canSend = computed(
-  () => !aiStore.streaming && input.value.trim().length > 0 && aiConfig.baseUrl && aiConfig.model
+  () =>
+    !aiStore.streaming && input.value.trim().length > 0 && !!aiConfig.baseUrl && !!aiConfig.model
 );
 const modelLabel = computed(() => aiConfig.model || '未配置模型');
 const totalUsage = computed(() => formatTokens(aiStore.usage.prompt + aiStore.usage.completion));
 
-function segmentsOf(content: string): MessageSegment[] {
-  return parseMessageSegments(content);
+// ---------- 消息渲染 ----------
+
+/**
+ * 拆分消息为文本段 / 代码段。
+ * - 未闭合的代码围栏只在"这条消息确实还在生成"时才显示成生成中
+ *   （被停止 / 出错后留下的半截代码块是普通代码块）
+ * - 每个文件名第一次出现的代码块若已进入审查列表，则标记 reviewed：
+ *   它由 diff 卡片代表，不再重复显示；同名后续代码块（被拒绝的重复块）照常显示
+ */
+/** 该条消息是否正在生成（只有最后一条、且处于流式状态的消息） */
+function isGenerating(index: number): boolean {
+  return aiStore.streaming && index === aiStore.messages.length - 1;
+}
+
+function segmentsOf(message: AiChatMessage, index: number): RenderSegment[] {
+  const segments = parseMessageSegments(message.content, isGenerating(index)) as RenderSegment[];
+  const seen = new Set<string>();
+  for (const seg of segments) {
+    if (seg.type !== 'code' || !seg.filename || seen.has(seg.filename)) continue;
+    seen.add(seg.filename);
+    seg.reviewed = !!message.changes?.some((c) => c.filename === seg.filename);
+  }
+  return segments;
+}
+
+/**
+ * 带文件名却没有进入审查列表的代码块，给出原因：
+ * 代码块不完整 / 同名重复 / 文件类型不受支持 / 与现有文件内容相同
+ */
+function unwrittenReason(message: AiChatMessage, seg: CodeSegment): string {
+  if (seg.incomplete) {
+    return `未写入 ${seg.filename}：代码块不完整（回答在此处被中止或中断）`;
+  }
+  const rejected = message.rejected?.find((r) => r.filename === seg.filename);
+  if (rejected) return `未写入 ${seg.filename}：${rejected.reason}`;
+  if (!isValidTargetFilename(seg.filename)) {
+    return `未写入 ${seg.filename}：文件名不合法或文件类型不受支持`;
+  }
+  return `${seg.filename} 与当前文件内容相同，无需应用`;
+}
+
+function hasAccepted(message: AiChatMessage): boolean {
+  return !!message.changes?.some((c) => c.state === 'accepted');
 }
 
 function scrollBottom() {
@@ -55,8 +109,10 @@ function autosize() {
 }
 
 async function copyText(text: string, key: string) {
+  let ok: boolean;
   try {
     await navigator.clipboard.writeText(text);
+    ok = true;
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -64,9 +120,10 @@ async function copyText(text: string, key: string) {
     ta.style.opacity = '0';
     document.body.appendChild(ta);
     ta.select();
-    document.execCommand('copy');
+    ok = document.execCommand('copy');
     ta.remove();
   }
+  if (!ok) return;
   copiedKey.value = key;
   if (copiedTimer) clearTimeout(copiedTimer);
   copiedTimer = setTimeout(() => (copiedKey.value = ''), 1500);
@@ -82,10 +139,21 @@ function quickAction(word: string) {
   void send();
 }
 
+/** 回答里已完整闭合的文件块进入审查列表；被拒绝的块记录原因 */
+function collectChanges(assistant: AiChatMessage) {
+  const { blocks } = parseAiReply(assistant.content);
+  if (!blocks.length) return;
+  const { changes, rejected } = buildChangesFromBlocks(blocks);
+  if (changes.length) assistant.changes = changes;
+  if (rejected.length) assistant.rejected = rejected;
+}
+
 async function send() {
   const question = input.value.trim();
   if (!question || aiStore.streaming) return;
-  if (!aiConfig.apiKey) {
+  // 点击发送与回车发送走同一道校验。此前回车不校验接口地址：地址为空时请求会
+  // 以相对路径发到宿主网站自己的域名下（连同密钥和对话内容）
+  if (!aiConfig.apiKey || !aiConfig.baseUrl || !aiConfig.model) {
     aiStore.configOpen = true;
     return;
   }
@@ -98,23 +166,18 @@ async function send() {
 
   input.value = '';
   autosize();
-  pushMessage({ role: 'user', content: userContent });
+  const userMessage = pushMessage({ role: 'user', content: userContent });
   scrollBottom();
 
   const assistant = pushMessage({ role: 'assistant', content: '' });
   aiStore.streaming = true;
-  aiStore.aborted = false;
-  aiStore.error = null;
+  stoppedByUser = false;
   abortController = new AbortController();
-
-  const history: AiChatMessageParam[] = aiStore.messages
-    .filter((m) => m !== assistant && m.content)
-    .slice(-11, -1)
-    .map((m) => ({ role: m.role, content: m.content }));
 
   const params: AiChatMessageParam[] = [
     { role: 'system', content: buildSystemPrompt() },
-    ...history,
+    // 本轮的提问与回答占位已在 messages 里：从历史中排除，提问在末尾单独追加一次
+    ...buildHistory(aiStore.messages, [userMessage, assistant]),
     { role: 'user', content: userContent },
   ];
 
@@ -135,34 +198,32 @@ async function send() {
         scrollBottom();
       },
     });
-
     assistant.content = full || assistant.content;
-    // token 用量估算（completion）
-    aiStore.usage.completion += estimateTokens(assistant.content);
-
-    // 审查模式：解析代码块 → 构建待确认变更（不直接写入）
-    const { blocks } = parseAiReply(assistant.content);
-    if (blocks.length) {
-      assistant.changes = buildChangesFromBlocks(blocks);
+    if (!assistant.content.trim()) {
+      assistant.failed = true;
+      assistant.error = '模型没有返回任何内容，请重试或更换模型';
     }
-    scrollBottom();
   } catch (error) {
-    const err = error as Error;
-    if (err.name === 'AbortError') {
-      assistant.content += aiStore.aborted ? '\n\n（已中止）' : '';
+    if (stoppedByUser) {
+      assistant.aborted = true;
     } else {
-      aiStore.error = err.message || String(error);
-      if (!assistant.content) assistant.content = `请求出错：${aiStore.error}`;
-      scrollBottom();
+      // 失败原因记在消息上（随消息展示，重新打开面板后仍可见），不写进回答内容
+      assistant.failed = true;
+      assistant.error = describeAiError(error);
     }
   } finally {
+    // 不论成功、中止还是出错：已完整闭合的文件块都进入审查，
+    // 被中止 / 中断的回答里已经生成完的文件仍然可以接受
+    collectChanges(assistant);
+    aiStore.usage.completion += estimateTokens(assistant.content);
     aiStore.streaming = false;
     abortController = null;
+    scrollBottom();
   }
 }
 
 function stop() {
-  aiStore.aborted = true;
+  stoppedByUser = true;
   abortController?.abort();
 }
 
@@ -181,18 +242,66 @@ function close() {
   aiStore.panelOpen = false;
 }
 
+function confirmClear() {
+  if (!aiStore.messages.length) return;
+  dialog({
+    title: '清空对话',
+    content: '将删除全部对话历史与 token 用量统计，此操作无法恢复。确定清空吗？',
+    confirmText: '清空',
+    confirm: () => {
+      if (aiStore.streaming) stop();
+      clearMessages();
+    },
+  });
+}
+
 // ---------- 变更审查操作 ----------
-function acceptOne(change: PendingFileChange) {
-  acceptChange(change);
+
+function applyChange(message: AiChatMessage, change: PendingFileChange) {
+  if (!acceptChange(change, { force: true })) return;
+  message.reverted = false;
   void nextTick(scrollBottom);
+}
+
+/** 过期变更（目标文件在 AI 回答后被改动过）需要用户确认覆盖 */
+function confirmStale(message: AiChatMessage, stale: PendingFileChange[]) {
+  const names = stale.map((c) => c.filename).join('、');
+  dialog({
+    title: '文件在 AI 回答后被改动过',
+    content: `${names} 的当前内容与 AI 生成时不一样（你手动改过，或先接受了另一处变更）。${
+      stale.length > 1 ? '全部接受' : '接受'
+    }将用 AI 的版本覆盖当前内容，这些改动会丢失。`,
+    confirmText: stale.length > 1 ? '覆盖并全部接受' : '覆盖并接受',
+    cancelText: '取消',
+    confirm: () => {
+      for (const c of stale) applyChange(message, c);
+      void nextTick(scrollBottom);
+    },
+  });
+}
+
+function acceptOne(message: AiChatMessage, change: PendingFileChange) {
+  if (change.state !== 'pending') return;
+  // 卡片上的 diff 已不是真实差异，接受会静默覆盖期间的其他改动
+  if (isStale(change)) {
+    confirmStale(message, [change]);
+    return;
+  }
+  applyChange(message, change);
 }
 
 function rejectOne(change: PendingFileChange) {
   if (change.state === 'pending') change.state = 'rejected';
 }
 
-function acceptAll(changes: PendingFileChange[]) {
-  for (const c of changes) acceptChange(c);
+function acceptAll(message: AiChatMessage) {
+  const pending = (message.changes ?? []).filter((c) => c.state === 'pending');
+  const stale = pending.filter((c) => isStale(c));
+  for (const c of pending) {
+    // 多个过期文件合并成一次确认（dialog 是单例，逐个弹会互相顶掉）
+    if (!isStale(c)) applyChange(message, c);
+  }
+  if (stale.length) confirmStale(message, stale);
   void nextTick(scrollBottom);
 }
 
@@ -202,35 +311,23 @@ function rejectAll(changes: PendingFileChange[]) {
   }
 }
 
-function undoChanges(msg: {
-  changes?: PendingFileChange[];
-  appliedFiles?: string[];
-  reverted?: boolean;
-}) {
-  if (!msg.changes) return;
-  const applied = msg.changes.filter((c) => c.state === 'accepted');
+function undoChanges(message: AiChatMessage) {
+  const applied = message.changes?.filter((c) => c.state === 'accepted') ?? [];
   if (!applied.length) return;
   revertChanges(
     applied.map((c) => ({ filename: c.filename, code: c.oldCode })),
-    msg.changes
+    message.changes
   );
-  msg.reverted = true;
-  msg.appliedFiles = [];
+  message.reverted = true;
 }
 
 function toggleExpand(change: PendingFileChange) {
   change.expanded = !change.expanded;
 }
 
-// 面板关闭时清理错误态
-watch(
-  () => aiStore.panelOpen,
-  (open) => {
-    if (!open) aiStore.error = null;
-  }
-);
-
 onUnmounted(() => {
+  // 组件卸载时中止进行中的请求，按"用户中止"处理（不是请求失败）
+  stoppedByUser = true;
   abortController?.abort();
   if (copiedTimer) clearTimeout(copiedTimer);
 });
@@ -252,7 +349,7 @@ onUnmounted(() => {
         type="button"
         :title="
           aiStore.usage.prompt + aiStore.usage.completion > 0
-            ? `本次会话约 ${aiStore.usage.prompt + aiStore.usage.completion} tokens`
+            ? `累计约 ${aiStore.usage.prompt + aiStore.usage.completion} tokens`
             : aiConfig.baseUrl
         "
         @click="aiStore.configOpen = true"
@@ -263,7 +360,7 @@ onUnmounted(() => {
         </span>
       </button>
       <span class="ai-head-space" />
-      <button class="ai-head-btn" type="button" title="清空对话" @click="clearMessages()">
+      <button class="ai-head-btn" type="button" title="清空对话" @click="confirmClear">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
           <path
             d="M6 7h12l-1 13a1 1 0 0 1-1 .9H8a1 1 0 0 1-1-.9L6 7zm3-4h6l1 2H8l1-2zM5 5h14v2H5V5z"
@@ -336,11 +433,11 @@ onUnmounted(() => {
               </svg>
             </span>
             <span>AI</span>
-            <span v-if="m.appliedFiles?.length" class="ai-applied">
-              已写入：{{ m.appliedFiles.join('、') }}
-            </span>
+            <span v-if="m.failed" class="ai-state-tag failed">请求失败</span>
+            <span v-else-if="m.aborted" class="ai-state-tag">已中止</span>
+            <!-- 撤销只在"本次回答确有已接受变更"时出现；撤销后再次接受可再次撤销 -->
             <button
-              v-if="m.changes?.length && !m.reverted"
+              v-if="hasAccepted(m)"
               class="ai-undo-btn"
               type="button"
               title="撤销本次 AI 写入的所有变更"
@@ -348,31 +445,35 @@ onUnmounted(() => {
             >
               撤销
             </button>
-            <span v-if="m.reverted" class="ai-reverted-tag">已撤销</span>
+            <span v-else-if="m.reverted" class="ai-reverted-tag">已撤销</span>
           </div>
           <div class="ai-assistant-body">
-            <template v-for="(seg, si) in segmentsOf(m.content)" :key="si">
+            <template v-for="(seg, si) in segmentsOf(m, i)" :key="si">
               <div v-if="seg.type === 'text' && seg.text.trim()" class="ai-seg-text">
                 {{ seg.text }}
               </div>
-              <div
-                v-if="seg.type === 'code' && (seg.code || seg.filename) && !m.changes?.length"
-                class="ai-code-block"
-                :class="{ streaming: seg.streaming }"
-              >
-                <div class="ai-code-head">
-                  <span class="ai-code-file">{{ seg.filename || seg.lang || '代码' }}</span>
-                  <button
-                    class="ai-code-copy"
-                    type="button"
-                    @click="copyText(seg.code, i + '-' + si)"
-                  >
-                    {{ copiedKey === i + '-' + si ? '已复制' : '复制' }}
-                  </button>
+              <template v-if="seg.type === 'code' && (seg.code || seg.filename) && !seg.reviewed">
+                <div class="ai-code-block" :class="{ streaming: seg.streaming }">
+                  <div class="ai-code-head">
+                    <span class="ai-code-file">{{ seg.filename || seg.lang || '代码' }}</span>
+                    <button
+                      class="ai-code-copy"
+                      type="button"
+                      @click="copyText(seg.code, i + '-' + si)"
+                    >
+                      {{ copiedKey === i + '-' + si ? '已复制' : '复制' }}
+                    </button>
+                  </div>
+                  <pre class="ai-code-pre"><code>{{ seg.code }}</code></pre>
                 </div>
-                <pre class="ai-code-pre"><code>{{ seg.code }}</code></pre>
-              </div>
+                <!-- 带文件名却没进入审查列表的代码块：说明原因，不静默丢弃（生成过程中不下结论） -->
+                <div v-if="seg.filename && !isGenerating(i)" class="ai-unwritten-note">
+                  {{ unwrittenReason(m, seg) }}
+                </div>
+              </template>
             </template>
+            <!-- 失败原因跟随消息展示（重新打开面板后仍可见） -->
+            <div v-if="m.error" class="ai-panel-error">{{ m.error }}</div>
           </div>
 
           <!-- 变更审查：diff 视图 + 逐文件接受/拒绝 -->
@@ -383,13 +484,21 @@ onUnmounted(() => {
                 <span class="ai-diff-badge" :class="c.isNew ? 'new' : 'mod'">
                   {{ c.isNew ? '新增' : '修改' }}
                 </span>
+                <!-- 过期：目标文件在 AI 回答后被改动过，卡片上的 diff 已不代表真实差异 -->
+                <span
+                  v-if="c.state === 'pending' && isStale(c)"
+                  class="ai-diff-badge stale"
+                  title="该文件在 AI 回答后被改动过，接受将覆盖当前内容"
+                >
+                  已过期
+                </span>
                 <span class="ai-diff-stats">
                   <span class="add">+{{ c.added }}</span>
                   <span class="del">−{{ c.removed }}</span>
                 </span>
                 <span class="ai-diff-space" />
                 <template v-if="c.state === 'pending'">
-                  <button class="ai-diff-btn accept" type="button" @click.stop="acceptOne(c)">
+                  <button class="ai-diff-btn accept" type="button" @click.stop="acceptOne(m, c)">
                     接受
                   </button>
                   <button class="ai-diff-btn reject" type="button" @click.stop="rejectOne(c)">
@@ -410,7 +519,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div v-if="m.changes.some((c) => c.state === 'pending')" class="ai-diff-actions">
-              <button class="ai-diff-all accept" type="button" @click="acceptAll(m.changes)">
+              <button class="ai-diff-all accept" type="button" @click="acceptAll(m)">
                 全部接受
               </button>
               <button class="ai-diff-all reject" type="button" @click="rejectAll(m.changes)">
@@ -427,7 +536,6 @@ onUnmounted(() => {
         />
         <span class="ai-thinking-text">正在生成…</span>
       </div>
-      <div v-if="aiStore.error" class="ai-panel-error">{{ aiStore.error }}</div>
     </div>
 
     <div class="ai-panel-input">
@@ -463,6 +571,10 @@ onUnmounted(() => {
         <button class="ai-context-close" type="button" title="清除选中" @click="clearSelection">
           ✕
         </button>
+      </div>
+      <!-- 对话历史超出本地存储配额：明确告知，而不是静默停止保存 -->
+      <div v-if="aiStore.persistFailed" class="ai-persist-warning">
+        对话历史过大，已无法继续保存到本地（刷新页面后较早的记录会丢失），建议清空对话
       </div>
       <div class="ai-input-box">
         <textarea
@@ -742,13 +854,18 @@ onUnmounted(() => {
           color: #fff;
           background: linear-gradient(135deg, var(--codeplayer-brand, #1668dc), #7c3aed);
         }
-        .ai-applied {
-          margin-left: auto;
-          font-size: 11px;
-          padding: 2px 8px;
+        // 消息状态标记：请求失败 / 已中止
+        .ai-state-tag {
+          padding: 1px 6px;
           border-radius: 999px;
+          font-size: 10px;
+          line-height: 14px;
+          color: var(--codeplayer-text-secondary, #999);
           background: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.12));
-          color: var(--codeplayer-success, #52c41a);
+          &.failed {
+            color: var(--codeplayer-error-text, #cf1322);
+            background: var(--codeplayer-error-bgc, #fff1f0);
+          }
         }
         .ai-undo-btn {
           margin-left: auto;
@@ -783,6 +900,12 @@ onUnmounted(() => {
           line-height: 19px;
           white-space: pre-wrap;
           word-break: break-word;
+        }
+        // 带文件名但未进入审查的代码块下方的原因说明
+        .ai-unwritten-note {
+          font-size: 11px;
+          line-height: 16px;
+          color: var(--codeplayer-text-secondary, #999);
         }
       }
     }
@@ -875,6 +998,12 @@ onUnmounted(() => {
             &.mod {
               color: var(--codeplayer-brand, #1668dc);
               background: var(--codeplayer-hover-bgc);
+            }
+            // 过期：目标文件在 AI 回答后被改动过
+            &.stale {
+              color: var(--codeplayer-error-text, #cf1322);
+              background: var(--codeplayer-error-bgc, #fff1f0);
+              border: 1px solid var(--codeplayer-error-border, #ffa39e);
             }
           }
           .ai-diff-stats {
@@ -1082,6 +1211,16 @@ onUnmounted(() => {
   .ai-panel-input {
     border-top: 1px solid var(--codeplayer-border-color, #ddd);
     padding: 10px;
+    .ai-persist-warning {
+      margin-bottom: 8px;
+      font-size: 11px;
+      line-height: 16px;
+      padding: 6px 8px;
+      border-radius: var(--codeplayer-radius-md);
+      color: var(--codeplayer-error-text, #cf1322);
+      background: var(--codeplayer-error-bgc, #fff1f0);
+      border: 1px solid var(--codeplayer-error-border, #ffa39e);
+    }
     .ai-input-box {
       border: 1px solid var(--codeplayer-border-color, #ccc);
       border-radius: var(--codeplayer-radius-lg);

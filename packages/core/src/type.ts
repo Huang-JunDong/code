@@ -1,4 +1,8 @@
-export type Control = 'refresh' | 'copy' | 'share' | 'docs' | 'github' | 'console';
+/**
+ * 可通过 excludeTools 移除的工具按钮。
+ * ai：AI 助手（含面板与配置；该功能会把代码发送给第三方模型服务商，宿主可按合规要求整体关闭）
+ */
+export type Control = 'refresh' | 'copy' | 'share' | 'docs' | 'github' | 'console' | 'ai';
 
 /**
  * 支持的应用类型

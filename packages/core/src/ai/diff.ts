@@ -52,10 +52,14 @@ export function buildPendingChange(
   };
 }
 
+/** 编辑距离超过该值时不再逐行对齐，退化为整文件替换（内存保护，见 diffLines） */
+const MAX_EDIT_DISTANCE = 1500;
+
 /**
  * Myers O(ND) 贪心 diff 算法
  * 时间复杂度 O((n+m)·D)，D 为最小编辑距离；
- * 空间复杂度 O(n+m)（仅保留 V 数组，不需要完整 DP 矩阵）。
+ * 空间复杂度 O(D·(n+m))：每轮 D 保存一份 V 数组快照用于回溯
+ * （因此用 MAX_EDIT_DISTANCE 限制 D，见下）。
  * AI 生成的代码变更通常 D << n+m，因此远快于 O(n·m) 的 LCS DP。
  */
 export function diffLines(oldText: string, newText: string): DiffLine[] {
@@ -80,6 +84,15 @@ export function diffLines(oldText: string, newText: string): DiffLine[] {
   const v = new Int32Array(2 * max + 1);
 
   for (let d = 0; d <= max; d++) {
+    // 改动量过大（数千行整体重写）：每轮快照占 O(n+m) 外存，累计 O(D·(n+m))
+    // （3000 行整体改写约 275MB，足以让移动端标签页崩溃）。
+    // 这类场景逐行对齐已无审阅价值，退化为"整文件替换"的粗粒度 diff
+    if (d > MAX_EDIT_DISTANCE) {
+      return [
+        ...A.map((text) => ({ type: 'del' as const, text })),
+        ...B.map((text) => ({ type: 'add' as const, text })),
+      ];
+    }
     trace.push(v.slice());
     for (let k = -d; k <= d; k += 2) {
       let x: number;

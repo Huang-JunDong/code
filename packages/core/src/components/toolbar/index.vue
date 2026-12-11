@@ -45,7 +45,7 @@ const toggleMobileFileBar = () => {
         </svg>
       </button>
       <SettingIcon />
-      <AiIcon />
+      <AiIcon v-if="!store.excludeTools.includes('ai')" />
     </div>
     <div class="toolbar-right">
       <DocsIcon />

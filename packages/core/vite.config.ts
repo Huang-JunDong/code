@@ -7,8 +7,13 @@ import path from 'path';
 export default defineConfig({
   plugins: [
     vue(),
+    // 类型声明输出到 dist（与 JS 同目录）：dist 随 emptyOutDir 每次清空重建，不会残留旧声明
+    // 注意选项名是 outDirs（复数）——vite-plugin-dts 5.x 起旧名 outDir 会被静默忽略，
+    // 声明会落到默认的 dist，而 package.json 若还指向别处就会一直发布一份过时的类型快照
     dts({
-      outDir: './types',
+      outDirs: 'dist',
+      // 测试文件的声明不随包发布
+      exclude: ['node_modules/**', 'src/**/*.spec.ts'],
     }),
   ],
   resolve: {

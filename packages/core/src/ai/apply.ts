@@ -4,21 +4,37 @@
 import { editor, Uri } from 'monaco-editor';
 import { store } from '@/store';
 import { File } from '@/compiler';
-import { isValidTargetFilename, type ParsedCodeBlock } from './parse';
-import { buildPendingChange, type PendingFileChange } from './diff';
+import type { ParsedCodeBlock } from './parse';
+import type { PendingFileChange } from './diff';
+import {
+  buildChangesFromBlocks as buildChanges,
+  isStaleChange,
+  pickFallbackFile,
+  type BuildChangesResult,
+} from './review';
+import { buildSystemPromptText } from './prompt';
 
-export interface ApplyResult {
-  applied: string[];
-  rejected: { filename: string; reason: string }[];
+const modelOf = (filename: string) => editor.getModel(Uri.parse(`file:///${filename}`));
+
+/**
+ * 以"独立的一步可撤销编辑"整体替换模型内容。
+ * - 不用 setValue：setValue 会清空模型的撤销栈——AI 写入当前文件后用户按 Ctrl+Z
+ *   既撤不回这次修改，自己之前的编辑历史也一并丢失
+ * - 前后各打一个撤销步边界：Monaco 会把新编辑追加进"仍未闭合"的上一步
+ *   （用户正在连续输入时那一步是开着的），不打边界的话按一次 Ctrl+Z
+ *   会把 AI 的写入和用户刚才的输入一起撤掉；写完之后也不让后续输入并进这一步
+ */
+function replaceModelContent(model: editor.ITextModel, code: string) {
+  if (model.getValue() === code) return;
+  model.pushStackElement();
+  model.pushEditOperations([], [{ range: model.getFullModelRange(), text: code }], () => null);
+  model.pushStackElement();
 }
 
 /** 同步 Monaco 模型内容（编辑器视图即时反映写入；新文件由 env 的 watchEffect 建模） */
 export function syncMonacoModel(filename: string) {
-  const model = editor.getModel(Uri.parse(`file:///${filename}`));
-  const code = store.files[filename]?.code ?? '';
-  if (model) {
-    if (model.getValue() !== code) model.setValue(code);
-  }
+  const model = modelOf(filename);
+  if (model) replaceModelContent(model, store.files[filename]?.code ?? '');
 }
 
 function writeCode(filename: string, code: string) {
@@ -36,79 +52,57 @@ export function triggerPreviewRefresh() {
   store.rerenderID++;
 }
 
-/** 将 AI 生成的文件写入项目（存在则覆盖，不存在则新建） */
-export function applyGeneratedFiles(blocks: ParsedCodeBlock[]): ApplyResult {
-  const applied: string[] = [];
-  const rejected: ApplyResult['rejected'] = [];
-
-  for (const block of blocks) {
-    const { filename, code } = block;
-    if (!isValidTargetFilename(filename)) {
-      rejected.push({ filename, reason: '文件名不合法' });
-      continue;
-    }
-    if (filename === 'import-map.json' && !/^\s*\{/.test(code)) {
-      rejected.push({ filename, reason: 'import-map.json 内容不是合法 JSON' });
-      continue;
-    }
-    writeCode(filename, code);
-    applied.push(filename);
-  }
-
-  if (applied.length) {
-    triggerPreviewRefresh();
-  }
-
-  return { applied, rejected };
+/** 由 AI 回复代码块构建待审查变更（diff 已预计算）；无法写入的块给出原因 */
+export function buildChangesFromBlocks(blocks: ParsedCodeBlock[]): BuildChangesResult {
+  return buildChanges(blocks, store.files);
 }
 
-/** 由 AI 回复代码块构建待审查变更（diff 已预计算） */
-export function buildChangesFromBlocks(blocks: ParsedCodeBlock[]): PendingFileChange[] {
-  const changes: PendingFileChange[] = [];
-  const rejected: { filename: string; reason: string }[] = [];
-
-  for (const block of blocks) {
-    const { filename, code } = block;
-    if (!isValidTargetFilename(filename)) {
-      rejected.push({ filename, reason: '文件名不合法' });
-      continue;
-    }
-    if (filename === 'import-map.json') {
-      try {
-        JSON.parse(code);
-      } catch {
-        rejected.push({ filename, reason: 'import-map.json 内容不是合法 JSON' });
-        continue;
-      }
-    }
-    const oldCode = store.files[filename]?.code ?? null;
-    changes.push(buildPendingChange(filename, oldCode, code));
-  }
-
-  return changes;
+/** 变更是否已过期：目标文件在 AI 生成回答之后又被改动过 */
+export function isStale(change: PendingFileChange): boolean {
+  return isStaleChange(change, store.files[change.filename]?.code ?? null);
 }
 
-/** 接受单个待审查变更：写入文件 + 同步编辑器 + 刷新预览，并记录撤销快照 */
-export function acceptChange(change: PendingFileChange): void {
-  if (change.state !== 'pending') return;
+/**
+ * 接受单个待审查变更：写入文件 + 同步编辑器 + 刷新预览。
+ * 变更已过期时默认拒绝写入（返回 false），调用方确认覆盖后以 force 再调用
+ */
+export function acceptChange(
+  change: PendingFileChange,
+  options: { force?: boolean } = {}
+): boolean {
+  if (change.state !== 'pending') return false;
+  if (!options.force && isStale(change)) return false;
   writeCode(change.filename, change.newCode);
   change.state = 'accepted';
   triggerPreviewRefresh();
+  return true;
 }
 
-/** 撤销一组已接受的变更：恢复写入前内容（新建文件则移除） */
+/** 撤销一组已接受的变更：恢复写入前内容（AI 新建的文件则移除） */
 export function revertChanges(
   prev: { filename: string; code: string | null }[],
   changes?: PendingFileChange[]
 ): void {
+  // 被移除的文件若正是当前打开的文件，必须先切走再删（与文件栏手动删除一致）：
+  // 否则编辑器挂着已销毁的模型，整个编辑区会变成空白
+  const removing = new Set(prev.filter((item) => item.code === null).map((item) => item.filename));
+  if (removing.has(store.activeFile)) {
+    const fallback = pickFallbackFile(removing, Object.keys(store.files), store.entry);
+    if (fallback) store.activeFile = fallback;
+  }
+
   for (const item of prev) {
-    const model = editor.getModel(Uri.parse(`file:///${item.filename}`));
     if (item.code === null) {
       // AI 新建的文件：移除
       delete store.files[item.filename];
-      model?.dispose();
+      modelOf(item.filename)?.dispose();
     } else {
-      store.files[item.filename].code = item.code;
+      // 撤销前该文件被手动删掉的情况：按原内容恢复
+      if (!store.files[item.filename]) {
+        store.files[item.filename] = new File(item.filename, item.code);
+      } else {
+        store.files[item.filename].code = item.code;
+      }
       syncMonacoModel(item.filename);
     }
   }
@@ -120,25 +114,11 @@ export function revertChanges(
   triggerPreviewRefresh();
 }
 
-/** 构建系统提示词：携带当前项目上下文 */
+/** 构建系统提示词：携带当前项目上下文（文件清单、import-map、现有文件内容） */
 export function buildSystemPrompt(): string {
-  const files = Object.keys(store.files)
-    .map((name) => `- ${name}${name === store.entry ? '（入口）' : ''}`)
-    .join('\n');
-  const importMap = store.files['import-map.json']?.code ?? '';
-
-  return [
-    '你是一个运行在浏览器在线代码编辑器中的网页代码生成助手。当前项目文件：',
-    files || '（空项目）',
-    importMap ? `\n当前 import-map.json（依赖从 esm.sh CDN 加载）：\n${importMap}` : '',
-    '\n规则：',
-    '1. 页面入口为 index.html，其中以 <script type="module"> 引入主脚本',
-    '2. 第三方依赖通过 import-map 映射（esm.sh），不得假设 npm 安装可用',
-    '3. 需要修改或新增文件时，输出该文件的【完整内容】，并用带文件名的代码块标注，格式：```语言:文件名',
-    '4. 只输出需要修改或新增的文件，不要输出未变更的文件',
-    '5. 每个代码块前用一句话说明改动',
-    '6. 回答使用中文',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  return buildSystemPromptText({
+    files: store.files,
+    entry: store.entry,
+    activeFile: store.activeFile,
+  });
 }

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { reactive, computed } from 'vue';
-import { getPreset } from '@/ai/providers';
-import { aiConfig, applyProviderPreset } from '@/ai/store';
-import type { AiProviderPreset } from '@/ai/providers';
+import { reactive, computed, watch } from 'vue';
+import { AI_PROVIDERS, getPreset } from '@/ai/providers';
+import { aiConfig, saveAiConfig } from '@/ai/store';
 
 const emit = defineEmits<{ (e: 'close'): void }>();
 
+// 弹窗内是草稿：只有点「保存」才写入 aiConfig；「取消」/点遮罩/✕ 都不影响已生效配置
 const form = reactive({
   providerId: aiConfig.providerId,
   baseUrl: aiConfig.baseUrl,
@@ -14,22 +14,39 @@ const form = reactive({
   rememberKey: aiConfig.rememberKey,
 });
 
-const currentPreset = computed<AiProviderPreset>(() => getPreset(form.providerId));
+// 弹窗打开期间各服务商输入过的密钥（未保存）：来回切换服务商时不必重复输入
+const draftKeys = reactive<Record<string, string>>({ ...aiConfig.providerKeys });
+watch(
+  () => [form.providerId, form.apiKey] as const,
+  ([id, key]) => {
+    draftKeys[id] = key;
+  }
+);
+
+const currentPreset = computed(() => getPreset(form.providerId));
+const errors = reactive({ baseUrl: '', model: '' });
 
 function onProviderChange(e: Event) {
-  const id = (e.target as HTMLSelectElement).value;
-  applyProviderPreset(id);
-  form.providerId = aiConfig.providerId;
-  form.baseUrl = aiConfig.baseUrl;
-  form.model = aiConfig.model;
+  const preset = getPreset((e.target as HTMLSelectElement).value);
+  form.providerId = preset.id;
+  form.baseUrl = preset.baseUrl;
+  form.model = preset.models[0] ?? '';
+  // 密钥按服务商隔离：带出该服务商自己保存过的密钥，没有则留空。
+  // 不沿用上一家的密钥——否则会把 A 家的密钥随请求发到 B 家的接口
+  form.apiKey = draftKeys[preset.id] ?? '';
+}
+
+function validate(): boolean {
+  errors.baseUrl = /^https?:\/\/\S+$/i.test(form.baseUrl.trim())
+    ? ''
+    : '接口地址需以 http:// 或 https:// 开头';
+  errors.model = form.model.trim() ? '' : '请填写模型 ID';
+  return !errors.baseUrl && !errors.model;
 }
 
 function save() {
-  aiConfig.providerId = form.providerId;
-  aiConfig.baseUrl = form.baseUrl.trim();
-  aiConfig.apiKey = form.apiKey.trim();
-  aiConfig.model = form.model.trim();
-  aiConfig.rememberKey = form.rememberKey;
+  if (!validate()) return;
+  saveAiConfig({ ...form });
   emit('close');
 }
 </script>
@@ -45,25 +62,34 @@ function save() {
         <label class="ai-field">
           <span>服务商</span>
           <select :value="form.providerId" @change="onProviderChange">
-            <option value="openai">OpenAI</option>
-            <option value="deepseek">DeepSeek</option>
-            <option value="moonshot">Moonshot（Kimi）</option>
-            <option value="zhipu">智谱 GLM</option>
-            <option value="qwen">通义千问</option>
-            <option value="anthropic">Anthropic（Claude）</option>
-            <option value="custom">自定义（OpenAI 兼容）</option>
+            <option v-for="preset in AI_PROVIDERS" :key="preset.id" :value="preset.id">
+              {{ preset.label }}
+            </option>
           </select>
         </label>
         <label class="ai-field">
           <span>接口地址</span>
-          <input v-model="form.baseUrl" type="text" spellcheck="false" placeholder="https://..." />
+          <input
+            v-model="form.baseUrl"
+            type="text"
+            spellcheck="false"
+            placeholder="https://..."
+            :aria-invalid="!!errors.baseUrl"
+            @input="errors.baseUrl = ''"
+          />
+          <em v-if="errors.baseUrl" class="ai-field-error">{{ errors.baseUrl }}</em>
         </label>
         <label class="ai-field">
           <span>API Key</span>
-          <input v-model="form.apiKey" type="password" placeholder="仅保存在本地浏览器" />
+          <input
+            v-model="form.apiKey"
+            type="password"
+            placeholder="仅保存在本地浏览器"
+            autocomplete="off"
+          />
           <label class="ai-key-remember">
             <input v-model="form.rememberKey" type="checkbox" />
-            记住密钥（关闭后仅本会话有效，刷新需重新输入）
+            记住密钥（关闭后仅当前标签页有效，刷新仍可用）
           </label>
         </label>
         <label class="ai-field">
@@ -74,10 +100,13 @@ function save() {
             spellcheck="false"
             :list="'ai-models-' + form.providerId"
             placeholder="模型 ID"
+            :aria-invalid="!!errors.model"
+            @input="errors.model = ''"
           />
           <datalist :id="'ai-models-' + form.providerId">
             <option v-for="m in currentPreset.models" :key="m" :value="m" />
           </datalist>
+          <em v-if="errors.model" class="ai-field-error">{{ errors.model }}</em>
         </label>
         <p v-if="currentPreset.note" class="ai-field-note">{{ currentPreset.note }}</p>
         <p class="ai-field-note">
@@ -106,6 +135,8 @@ function save() {
 .codeplayer-ai-config {
   width: 420px;
   max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
   background: var(--codeplayer-float-bgc, #fff);
   color: var(--codeplayer-main-color, #333);
   border: 1px solid var(--codeplayer-border-color, #ddd);
@@ -152,6 +183,13 @@ function save() {
         &:focus {
           border-color: var(--codeplayer-brand, #1668dc);
         }
+        &[aria-invalid='true'] {
+          border-color: var(--codeplayer-error-border, #f53f3f);
+        }
+      }
+      .ai-field-error {
+        font-style: normal;
+        color: var(--codeplayer-error-text, #cf1322);
       }
     }
     .ai-key-remember {

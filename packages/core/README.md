@@ -106,7 +106,7 @@ createApp(App).mount('#app');`,
 | `activeFile` | `string` | - | 初始展示的文件 |
 | `initFiles` | `Record<string, string>` | - | 初始化文件 map |
 | `appType` | `AppType` | - | 应用类型 |
-| `excludeTools` | `Control[]` | - | 工具栏要移除的按钮 |
+| `excludeTools` | `Control[]` | - | 工具栏要移除的按钮；含 `'ai'` 时 AI 面板一并移除 |
 | `codeSize` | `number` | - | 代码字号 |
 | `vueVersion` | `2 \| 3` | `3` | Vue 编译器版本 |
 | `theme` | `'light' \| 'dark'` | `'light'` | 主题 |
@@ -145,7 +145,7 @@ type AppType = 'vue' | 'vue2' | 'vue3' | 'react' | 'svelte' | 'solid' | 'html' |
 ### Control 类型
 
 ```typescript
-type Control = 'refresh' | 'copy' | 'share' | 'docs' | 'github' | 'console';
+type Control = 'refresh' | 'copy' | 'share' | 'docs' | 'github' | 'console' | 'ai';
 ```
 
 ## 🏗️ 生产环境构建（Worker 兼容）

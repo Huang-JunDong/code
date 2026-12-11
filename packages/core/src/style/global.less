@@ -8,8 +8,17 @@
 .codeplayer-message {
   position: fixed;
   top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
+  // 水平居中交给布局（左右贴边 + 自动外边距 + 内容宽度），transform 完全让给入场动画。
+  // 此前用 left:50% + transform:translateX(-50%) 居中，而 polish.less 的 cp-message-in
+  // 关键帧会插值 transform —— 动画期间居中偏移被整体覆盖，提示条先偏右半个身位，
+  // 动画结束的瞬间才跳回中间（与 cp-dialog-in 注释里记录的是同一类陷阱）
+  left: 0;
+  right: 0;
+  width: -webkit-fit-content;
+  width: fit-content;
+  // 过长的提示（如原始报错）不再向两侧溢出视口，而是在视口内折行
+  max-width: calc(100vw - 24px);
+  margin: 0 auto;
   padding: 7px 16px;
   font-size: 13px;
   color: var(--codeplayer-brand);

@@ -43,6 +43,9 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     api: 'openai',
     models: ['glm-4.6', 'glm-4.5-air', 'glm-4.5-flash'],
+    // 2026-12 浏览器实测：该接口对跨域预检（OPTIONS）不返回 Access-Control-Allow-Origin，
+    // 页面内直接 fetch 会被浏览器拦截（Failed to fetch），只能经中转网关访问
+    note: '官方接口不允许浏览器直接跨域访问，需将接口地址换为支持跨域的中转网关',
   },
   {
     id: 'qwen',
@@ -71,4 +74,21 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
 
 export function getPreset(id: string): AiProviderPreset {
   return AI_PROVIDERS.find((p) => p.id === id) ?? AI_PROVIDERS[AI_PROVIDERS.length - 1];
+}
+
+/**
+ * 各供应商已确认停用的旧模型 ID（历史配置自动迁移用）。
+ * 只有命中这张表的才会被替换成该供应商的默认模型；其余不在预设列表里的模型 ID
+ * 视为用户手填（如新发布的模型、微调模型），必须原样保留。
+ */
+const RETIRED_MODEL_RE: Record<string, RegExp> = {
+  openai: /^gpt-4o$/,
+  deepseek: /^deepseek-(chat|reasoner)$/,
+  moonshot: /^moonshot-v1-.*/,
+  zhipu: /^glm-4-plus$/,
+  anthropic: /^claude-3-5-.*/,
+};
+
+export function isRetiredModel(providerId: string, model: string): boolean {
+  return RETIRED_MODEL_RE[providerId]?.test(model) ?? false;
 }

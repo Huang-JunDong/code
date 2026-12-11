@@ -33,6 +33,37 @@ describe('diffLines 行级对比', () => {
     const lines = diffLines('', 'hello');
     expect(lines).toEqual([{ type: 'add', text: 'hello' }]);
   });
+
+  it('大文件的零散修改：逐行对齐，未变更的行保持 same', () => {
+    const oldLines = Array.from({ length: 3000 }, (_, i) => `const a${i} = ${i};`);
+    const newLines = oldLines.map((line, i) =>
+      i % 150 === 0 ? `const a${i} = ${i} + 1; // 改动` : line
+    );
+    const lines = diffLines(oldLines.join('\n'), newLines.join('\n'));
+    expect(lines.filter((l) => l.type === 'same')).toHaveLength(2980);
+    expect(lines.filter((l) => l.type === 'del')).toHaveLength(20);
+    expect(lines.filter((l) => l.type === 'add')).toHaveLength(20);
+    // 修改夹在未变更的行之间（而不是堆在两头）
+    expect(lines[0].type).toBe('del');
+    expect(lines[1].type).toBe('add');
+    expect(lines[2].type).toBe('same');
+  });
+
+  it('改动量超出阈值：退化为整文件替换，耗时与内存受控（见 MAX_EDIT_DISTANCE）', () => {
+    const n = 20000;
+    const oldLines = Array.from({ length: n }, (_, i) => `const a${i} = ${i};`);
+    const newLines = Array.from({ length: n }, (_, i) => `const b${i} = ${i};`);
+    const started = performance.now();
+    const lines = diffLines(oldLines.join('\n'), newLines.join('\n'));
+    // 不设上限时该用例的轨迹快照需要数十 GB 外存，根本跑不完
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(lines).toHaveLength(2 * n);
+    // 内容仍能完整还原：先全部删除、再全部新增
+    expect(lines.slice(0, n).every((l, i) => l.type === 'del' && l.text === oldLines[i])).toBe(
+      true
+    );
+    expect(lines.slice(n).every((l, i) => l.type === 'add' && l.text === newLines[i])).toBe(true);
+  });
 });
 
 describe('buildPendingChange 变更构建', () => {

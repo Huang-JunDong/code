@@ -1,6 +1,6 @@
 {
   "name": "online-editor",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "浏览器代码编辑器 & 可视化运行组件，支持 Vue/React 等框架的在线编辑与预览",
   "keywords": [
     "code-editor",
@@ -26,15 +26,15 @@
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
-  "typings": "./types/index.d.ts",
+  "typings": "./dist/index.d.ts",
   "exports": {
     ".": {
       "import": {
-        "types": "./types/index.d.ts",
+        "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
       "require": {
-        "types": "./types/index.d.ts",
+        "types": "./dist/index.d.ts",
         "default": "./dist/index.cjs"
       }
     },
@@ -51,7 +51,6 @@
   ],
   "files": [
     "dist",
-    "types",
     "README.md"
   ],
   "scripts": {
