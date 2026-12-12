@@ -10,6 +10,8 @@
       body,
       #app {
         height: 100%;
+        /* 页面自己的重置：组件样式只重置自己内部，不再替宿主页面清掉浏览器默认外边距 */
+        margin: 0;
       }
       @supports (height: 100dvh) {
         html,
