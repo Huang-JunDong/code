@@ -57,6 +57,8 @@ pnpm add online-editor
 
 4. **服务端渲染（SSR / Nuxt 等同构框架）**：组件依赖浏览器环境，这段 `import` 如果在服务端执行会直接报错（`window is not defined`）。请保证引入组件的代码只在浏览器里执行：Nuxt 中把使用组件的那一层写成 `.client.vue` 文件；或在 `<ClientOnly>` 里配合 `defineAsyncComponent(() => import('online-editor'))` 引入，不要在服务端会执行到的文件顶部静态 `import`。其它 SSR 框架同理。
 
+5. **只提供 ES 模块格式**：请用 `import OnlineEditor from 'online-editor'` 引入。自 2.0.0 起包内不再附带 CommonJS 产物，用 `require('online-editor')` 引入会报错
+
 移动端下组件会按 `visualViewport` 的实际可视高度**自动铺满可视区**：即使宿主容器使用 `100vh` 定高（移动浏览器地址栏会压住视口底部一段），底部工具栏也始终保持在可视区内，无需滚动，底部不会留白。若想刻意留出空隙，可通过 `mobileHeightVh` 配置项或 `?mobileHeightVh=` URL 参数调整占比（10-100，默认 100 即自动铺满，如设 90 为 90vh 效果）。建议宿主容器高度优先使用 `100dvh` 或 `html/body 100%` 链，避免 `100vh`。
 
 ### 基础用法

@@ -84,7 +84,9 @@ export default defineConfig({
       entry: {
         index: './src/index.ts',
       },
-      formats: ['es', 'cjs'],
+      // 只出 ESM：组件依赖浏览器环境，cjs 产物在 Node 里一加载就抛 window is not defined，
+      // 从未真正可用，却占发布包约三分之一体积（约 20MB）
+      formats: ['es'],
       fileName: '[name]',
       // vite 6+：库模式 CSS 产物名，保持对外约定 'style.css'
       cssFileName: 'style',

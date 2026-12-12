@@ -1,6 +1,6 @@
 {
   "name": "online-editor",
-  "version": "1.5.2",
+  "version": "2.0.0",
   "description": "浏览器代码编辑器 & 可视化运行组件，支持 Vue/React 等框架的在线编辑与预览",
   "keywords": [
     "code-editor",
@@ -24,19 +24,13 @@
     "url": "https://github.com/Huang-JunDong/code/issues"
   },
   "type": "module",
-  "main": "./dist/index.cjs",
+  "main": "./dist/index.js",
   "module": "./dist/index.js",
   "typings": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      },
-      "require": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.cjs"
-      }
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     },
     "./style.css": {
       "default": "./dist/style.css"
