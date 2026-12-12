@@ -86,13 +86,13 @@ export interface OnlineEditorOptions {
    */
   showToolbar?: boolean;
   /**
-   * @description_en Entry file name
-   * @description_zh 入口文件的文件名，若不设置，默认将第一个文件作为入口文件
+   * @description_en Entry file name. Defaults to the first file in the project
+   * @description_zh 入口文件的文件名，若不设置，默认将项目里的第一个文件作为入口文件
    */
   entry?: string;
   /**
-   * @description_en Entry file name
-   * @description_zh 初始化展示代码的文件的文件名
+   * @description_en The file shown initially. Defaults to the entry file
+   * @description_zh 初始化展示代码的文件的文件名，默认为入口文件
    */
   activeFile?: string;
   /**
@@ -101,8 +101,8 @@ export interface OnlineEditorOptions {
    */
   initFiles?: Record<string, string>;
   /**
-   * @description_en Application type. If initFiles is not configured, the initial file will be automatically generated according to the appType; If initFiles is configured, this item is invalid
-   * @description_zh 应用类型。若未配置 initFiles，会根据 appType 自动生成初始文件；若配置了 initFiles，此项失效
+   * @description_en Application type. If initFiles is not configured, the initial files are generated according to appType. If initFiles is configured, the initial files come from initFiles; appType still decides which default import map is added when import-map.json is missing, and makes 'vue2' use the Vue 2 compiler by default
+   * @description_zh 应用类型。若未配置 initFiles，会根据 appType 自动生成初始文件；若配置了 initFiles，初始文件以 initFiles 为准，appType 仍决定两件事：缺 import-map.json 时补哪套默认依赖表、'vue2' 时默认使用 Vue 2 编译器
    */
   appType?: AppType;
   /**
@@ -111,8 +111,8 @@ export interface OnlineEditorOptions {
    */
   excludeTools?: Control[];
   /**
-   * @description_en The initial font-size of code
-   * @description_zh 初始的代码字号
+   * @description_en The initial font-size of code (8-48, default 14; out-of-range values are clamped)
+   * @description_zh 初始的代码字号（8-48，默认 14，超出范围按边界值）
    */
   codeSize?: number;
   /**
@@ -144,13 +144,13 @@ export interface OnlineEditorOptions {
    */
   sandbox?: boolean;
   /**
-   * @description_en The link of document
-   * @description_zh 文档链接地址
+   * @description_en The link of document. Only http(s) URLs are accepted; other protocols fall back to the default https://github.com
+   * @description_zh 文档链接地址，只接受 http(s) 地址，其它协议回退为默认的 https://github.com
    */
   document?: string;
   /**
-   * @description_en The link of github
-   * @description_zh github 地址
+   * @description_en The link of github. Only http(s) URLs are accepted; other protocols fall back to the default https://github.com
+   * @description_zh github 地址，只接受 http(s) 地址，其它协议回退为默认的 https://github.com
    */
   github?: string;
   /**

@@ -1,7 +1,7 @@
 // 这个文件只定义 Less 变量，不输出任何 CSS 规则。
 // 它会经 vite.config 的 css.preprocessorOptions.less.additionalData 注入进每个 <style lang="less">，
 // 任何会生成规则的 @import 放进来，都会在每个样式块里各复制一份完整副本
-// （主题变量与精修层曾因此被重复输出了约 30 遍）。
+// （variable.less 与 polish.less 曾因此被复制进每个样式块，同一套样式输出了 14 份）。
 @import './base.less';
 
 // 主题色

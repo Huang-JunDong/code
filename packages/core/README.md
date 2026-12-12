@@ -120,6 +120,8 @@ createApp(App).mount('#app');`,
 ```
 
 > 💡 `initFiles`（或分享链接）中未提供 `import-map.json` 时，组件会根据项目内容推断类型并自动补充对应模板的默认 import map，保证 `vue` 等裸模块名可以正常解析。
+>
+> `entry` 不传时取项目里的**第一个文件**（内置模板即 `index.html`）。上面这个例子的第一个文件是 `App.vue`，所以需要像示例那样指定 `entry`。
 
 ### URL 参数与分享链接
 
@@ -140,7 +142,7 @@ createApp(App).mount('#app');`,
 | `showCode` | `boolean` | `true` | 是否展示代码编辑区 |
 | `showPreview` | `boolean` | `true` | 是否展示预览区（与 `showCode` 至少保留一个） |
 | `showToolbar` | `boolean` | `true` | 是否展示工具栏 |
-| `entry` | `string` | `index.html` | 入口文件名 |
+| `entry` | `string` | 项目里的第一个文件 | 入口文件名；内置模板的第一个文件即 `index.html` |
 | `activeFile` | `string` | 入口文件 | 初始展示的文件 |
 | `initFiles` | `Record<string, string>` | 内置模板 | 初始化文件 map |
 | `appType` | `AppType` | `typescript` | 应用类型（不传时使用内置 TypeScript 模板） |

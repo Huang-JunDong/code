@@ -5,6 +5,13 @@
 - **测试范围**：8 模板 × 控制台零报错、14 项编辑器/文件/工具栏/预览功能、13 项 URL 参数矩阵、5 项移动端适配、7 项 AI 面板、9 项边界情况
 - **结果**：**88 用例 = 83 PASS + 5 SKIP（单文件模板无文件切换，合理跳过）+ 0 FAIL**；静态回归 lint / tsc / 59 单测 / 双包构建全绿
 
+> **状态说明（2026-12-12 补注）**：本报告是测试过程的流水记录，内容止于 1.2.x，之后的改动见 [CHANGELOG.md](./CHANGELOG.md)。阅读下文时注意：
+>
+> - 「追加轮 3 → 已知限制」中的"纯 ts/js 项目相对导入误报 2307"是当时的结论，**已在 1.5.0 修复**（见 CHANGELOG「项目里的文件互相 import 一律画红线」）
+> - 第四节第 4 条称 SSE / 超时 / 重试"由 68 个单测覆盖"，与当时的事实不符（当时并没有这部分单测）；1.4.1 起由 `packages/core/src/ai/client.spec.ts` 覆盖
+> - 文中的用例数、单测数都是当时的数字（1.5.0 发布时为 196 个单测、浏览器回归 8 套 291 条）
+> - 「五、复跑方式」列出的 `t1`–`t6` 脚本是当时的临时文件，没有随仓库保留，按该节无法直接复跑
+
 ---
 
 ## 一、套件与用例清单
@@ -201,10 +208,7 @@
 - **纯 ts/js 项目（无 .vue/.tsx 文件）诊断全盲的最终根因**：`projectMode` 为 `none` 时 `disposeLanguageTools()` 清空语言工具，而内置 ts 诊断又已关闭 → ts/js 文件零语言服务。修复：`none`/`jsx` 模式同样加载 volar（markers 统一开启）。
 
 ### 已知限制（volar worker 模式架构层）
-- **纯 ts/js 项目中相对 ts 文件导入**（如 `import { helper } from './helper'`）：volar worker 模式的模块解析装配（@volar/monaco 的 host 装配与 volar-service-typescript 内部 host 为独立闭包，设置层无法注入）导致相对 ts 导入误报 2307。规避方式：导入时带 `.js` 扩展（ESM 规范写法）、或项目中包含任意 .vue 文件（vue 模式下已验证正常）。npm 包导入、CSS 导入、.vue 相对导入均已正常。需上游 @volar/monaco 修复（LSP 模式已有该对接）。
-
-### 已知限制（volar worker 模式架构层）
-- **纯 ts/js 项目中相对 ts 文件导入**（如 ）：volar worker 模式的模块解析装配（@volar/monaco 的 host 装配与 volar-service-typescript 内部 host 为独立闭包，设置层无法注入）导致相对 ts 导入误报 2307。规避方式：导入时带  扩展（ESM 规范写法）、或项目中包含任意 .vue 文件（vue 模式下已验证正常）。npm 包导入、CSS 导入、.vue 相对导入均已正常。需上游 @volar/monaco 修复（LSP 模式已有该对接）。
+- **纯 ts/js 项目中相对 ts 文件导入**（如 `import { helper } from './helper'`）：volar worker 模式的模块解析装配（@volar/monaco 的 host 装配与 volar-service-typescript 内部 host 为独立闭包，设置层无法注入）导致相对 ts 导入误报 2307。规避方式：导入时带 `.js` 扩展（ESM 规范写法）、或项目中包含任意 .vue 文件（vue 模式下已验证正常）。npm 包导入、CSS 导入、.vue 相对导入均已正常。需上游 @volar/monaco 修复（LSP 模式已有该对接）。**【2026-12-12 补注：此项已在 1.5.0 修复，见 CHANGELOG「项目里的文件互相 import 一律画红线」】**
 
 ---
 
