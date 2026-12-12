@@ -16,6 +16,6 @@
     "vue-tsc": "^3.4.0"
   },
   "dependencies": {
-    "online-editor": "^1.5.1"
+    "online-editor": "^2.0.0"
   }
 }
