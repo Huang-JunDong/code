@@ -1,6 +1,6 @@
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
-import { compileString } from 'sass';
-import { invalidateCompiled } from './utils';
+import { invalidateCompiled, fileError } from './utils';
+import { loadSass } from './lazy-compilers';
 
 export async function transformSass(params: CompilerPluginParams): Promise<Error[] | undefined> {
   const { fileMap } = params;
@@ -14,11 +14,17 @@ export async function transformSass(params: CompilerPluginParams): Promise<Error
         let { code } = file;
 
         try {
-          code = (await compileString(code)).css;
+          // .sass 是缩进语法，必须显式指定；此前一律按 SCSS 解析，正确写法也报错
+          const { compileString } = await loadSass();
+          code = (
+            await compileString(code, {
+              syntax: file.filename.endsWith('.sass') ? 'indented' : 'scss',
+            })
+          ).css;
           file.compiled.css = code;
         } catch (error) {
           invalidateCompiled(file);
-          errors.push(error as Error);
+          errors.push(fileError(file, error));
         }
       })
   );

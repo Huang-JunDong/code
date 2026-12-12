@@ -25,6 +25,21 @@ window.__dynamic_import__ = function (key) {
 };
 window.__next__ = [];
 (function () {
+  // 同一个 Error 可能被报两次（如 React 对未捕获错误既 console.error 又 reportError），
+  // 按 Error 对象去重：报过一次的不再报
+  var reported = typeof WeakSet === 'function' ? new WeakSet() : null;
+  function seen(err) {
+    try {
+      return !!(reported && err && typeof err === 'object' && reported.has(err));
+    } catch (e) {
+      return false;
+    }
+  }
+  function mark(err) {
+    try {
+      if (reported && err && typeof err === 'object') reported.add(err);
+    } catch (e) {}
+  }
   function post(payload) {
     try {
       payload.__codeplayer_runtime_error__ = true;
@@ -32,18 +47,50 @@ window.__next__ = [];
     } catch (e) {}
   }
   window.addEventListener('error', function (e) {
+    var err = e && e.error;
+    if (seen(err)) return;
+    mark(err);
     post({
       type: 'error',
-      message: (e && e.message) || String((e && e.error) || 'Script error'),
+      message: (e && e.message) || String(err || 'Script error'),
       lineno: e && e.lineno,
       colno: e && e.colno,
-      filename: (e && e.filename) || ''
+      filename: (e && e.filename) || '',
+      stack: (err && err.stack) || ''
     });
   });
   window.addEventListener('unhandledrejection', function (e) {
     var r = e && e.reason;
-    post({ type: 'error', message: 'Unhandled rejection: ' + (r && r.message ? r.message : String(r)) });
+    if (seen(r)) return;
+    mark(r);
+    post({
+      type: 'error',
+      message: 'Unhandled rejection: ' + (r && r.message ? r.message : String(r)),
+      stack: (r && r.stack) || ''
+    });
   });
+  // 框架会自己接住组件内部抛出的异常（Vue 的 setup / 事件处理 / 渲染、React 的错误边界等），
+  // 只做 console.error(err)、不会再抛成未捕获错误——上面的 error 监听永远收不到，
+  // 预览一片空白却没有任何提示。这里把"参数里带 Error 对象"的 console.error 也上报；
+  // 纯字符串的告警（组件库的 warning 也走 console.error）不算错误，不进浮层
+  var origConsoleError = console.error;
+  console.error = function () {
+    try {
+      for (var i = 0; i < arguments.length; i++) {
+        var arg = arguments[i];
+        if (arg instanceof Error && !seen(arg)) {
+          mark(arg);
+          post({
+            type: 'error',
+            message: (arg.name || 'Error') + ': ' + (arg.message || String(arg)),
+            stack: arg.stack || ''
+          });
+          break;
+        }
+      }
+    } catch (e) {}
+    return origConsoleError.apply(console, arguments);
+  };
 })();
 (function () {
   // 沙箱（opaque origin）环境下 localStorage/sessionStorage/cookie 访问会抛 SecurityError，
@@ -143,14 +190,23 @@ function resolveLinkHref(link: string, linkMap: Record<string, string>): string 
   return null;
 }
 
-function injectIntoDocument(doc: string, head: string, body: string): string {
+function injectIntoDocument(doc: string, headStart: string, headEnd: string, body: string): string {
   let out = doc;
+  // import map 与运行时垫片必须在所有模块脚本之前 → 紧跟 <head> 开标签
   if (/<head[^>]*>/i.test(out)) {
-    out = out.replace(/<head[^>]*>/i, (m) => m + '\n' + head);
+    out = out.replace(/<head[^>]*>/i, (m) => m + '\n' + headStart);
   } else if (/<html[^>]*>/i.test(out)) {
-    out = out.replace(/<html[^>]*>/i, (m) => `${m}\n<head>${head}</head>`);
+    out = out.replace(/<html[^>]*>/i, (m) => `${m}\n<head>\n${headStart}\n</head>`);
   } else {
-    out = `<!DOCTYPE html>\n<html>\n<head>${head}</head>\n<body>\n${out}`;
+    out = `<!DOCTYPE html>\n<html>\n<head>\n${headStart}\n</head>\n<body>\n${out}`;
+  }
+  // 编译出的样式放在 head 末尾：排在用户自己引的 CDN 样式之后，组件样式才能覆盖它们（与 Vite 的行为一致）。
+  // 此前全部紧跟 <head> 插入，用户在入口 HTML 里写的 <link> / <style> 反而覆盖不了组件样式
+  if (/<\/head>/i.test(out)) {
+    out = out.replace(/<\/head>/i, (m) => `${headEnd}\n${m}`);
+  } else {
+    // 文档里有 <head> 却没有 </head>（不合规范）：样式退回到 head 开头，保证不丢
+    out = out.replace(/<head[^>]*>/i, (m) => m + '\n' + headEnd);
   }
   if (/<\/body>/i.test(out)) {
     out = out.replace(/<\/body>/i, (m) => `${body}\n${m}`);
@@ -162,25 +218,28 @@ function injectIntoDocument(doc: string, head: string, body: string): string {
 
 /** 组装预览 srcdoc 文档（纯函数） */
 export function buildPreviewDocument(params: BuildPreviewDocumentParams): string {
-  const headParts: string[] = [];
+  // headStart：必须排在所有模块脚本之前的内容
+  const headStartParts: string[] = [];
 
   // import map 必须先于任何模块脚本
-  headParts.push(
+  headStartParts.push(
     `<script type="importmap">${escapeScript(params.importMapCode ?? '{\n  "imports": {}\n}')}</script>`
   );
-  headParts.push(`<script>${RUNTIME_SHIM}</script>`);
+  headStartParts.push(`<script>${RUNTIME_SHIM}</script>`);
+  for (const script of params.headScripts) {
+    headStartParts.push(`<script>${escapeScript(script)}</script>`);
+  }
 
+  // headEnd：样式——放在 head 末尾，排在用户自己的 <link> / <style> 之后
+  const headEndParts: string[] = [];
   for (const link of params.links) {
     const href = resolveLinkHref(link, params.linkMap);
     if (href) {
-      headParts.push(`<link rel="stylesheet" type="text/css" href="${href}">`);
+      headEndParts.push(`<link rel="stylesheet" type="text/css" href="${href}">`);
     }
   }
   if (params.styles.length) {
-    headParts.push(`<style>${params.styles.join('\n')}</style>`);
-  }
-  for (const script of params.headScripts) {
-    headParts.push(`<script>${escapeScript(script)}</script>`);
+    headEndParts.push(`<style>${params.styles.join('\n')}</style>`);
   }
 
   // 内联模块脚本按文档顺序执行（浏览器保证），无需逐个串行加载
@@ -194,7 +253,12 @@ export function buildPreviewDocument(params: BuildPreviewDocumentParams): string
       ? params.html
       : '<!DOCTYPE html>\n<html>\n<head></head>\n<body></body>\n</html>';
 
-  return injectIntoDocument(base, headParts.join('\n'), bodyParts.join('\n'));
+  return injectIntoDocument(
+    base,
+    headStartParts.join('\n'),
+    headEndParts.join('\n'),
+    bodyParts.join('\n')
+  );
 }
 
 function flattenScopeMappings(importMap: any) {

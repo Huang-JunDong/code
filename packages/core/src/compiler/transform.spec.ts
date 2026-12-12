@@ -3,6 +3,7 @@ import { transformVue3 } from './transform/plugins/transform-vue3';
 import { transformTS } from './transform/plugins/transform-ts';
 import { transformReact } from './transform/plugins/transform-react';
 import { transformSolid } from './transform/plugins/transform-solid';
+import { transformSass } from './transform/plugins/transform-scss';
 import { File, type CompilerPluginParams } from './type';
 
 function makeParams(
@@ -117,5 +118,49 @@ describe('框架检测与转换路由', () => {
     expect(file.compiled.js.length).toBeGreaterThan(0);
     // solid 编译产物引用 solid-js/web 运行时
     expect(file.compiled.js).toContain('solid-js/web');
+  });
+});
+
+describe('编译报错与预处理器', () => {
+  it('编译错误带文件名（所有模块内联在同一份文档里，不带文件名无法定位）', async () => {
+    const file = new File('broken.ts', 'const = ;');
+    const errors = await transformTS(makeParams({ 'broken.ts': file }));
+    expect(errors![0].message).toMatch(/^\[broken\.ts\]/);
+  });
+
+  it('.sass 文件按缩进语法编译（此前一律按 SCSS 解析，正确写法也报错）', async () => {
+    const file = new File('a.sass', '.box\n  color: red\n');
+    const errors = await transformSass(makeParams({ 'a.sass': file }));
+    expect(errors).toBeUndefined();
+    expect(file.compiled.css).toContain('color: red');
+  });
+
+  it('SFC 里 SCSS / LESS 写错时返回错误（此前错误被吞掉，样式静默不生效）', async () => {
+    const scss = new File(
+      'Bad.vue',
+      '<template><div/></template>\n<style lang="scss">.a { color: $undefined; }</style>'
+    );
+    const scssErrors = await transformVue3(makeParams({ 'Bad.vue': scss }));
+    expect(scssErrors?.length).toBeGreaterThan(0);
+    expect(scssErrors![0].message).toMatch(/\[Bad\.vue\].*\$undefined|Undefined variable/);
+    expect(scss.compiled.css).toBe('');
+
+    const less = new File(
+      'Bad2.vue',
+      '<template><div/></template>\n<style lang="less">.a { color: @undefined; }</style>'
+    );
+    const lessErrors = await transformVue3(makeParams({ 'Bad2.vue': less }));
+    expect(lessErrors?.length).toBeGreaterThan(0);
+    expect(lessErrors![0].message).toMatch(/^\[Bad2\.vue\]/);
+  });
+
+  it('SFC 的 lang="sass" 按缩进语法编译', async () => {
+    const file = new File(
+      'Indent.vue',
+      '<template><div class="a"/></template>\n<style lang="sass">.a\n  color: red\n</style>'
+    );
+    const errors = await transformVue3(makeParams({ 'Indent.vue': file }));
+    expect(errors).toBeUndefined();
+    expect(file.compiled.css).toContain('color: red');
   });
 });

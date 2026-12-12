@@ -38,6 +38,8 @@
     right: -3px;
     width: 6px;
     cursor: col-resize;
+    // 触屏上按住分隔条拖动时，不要被浏览器当成页面滚动
+    touch-action: none;
     &:hover {
       background-color: @brand-light-border !important;
     }
@@ -51,6 +53,7 @@
     right: 0;
     width: 100%;
     cursor: row-resize;
+    touch-action: none;
     &:hover {
       background-color: @brand-light-border !important;
     }
@@ -58,4 +61,20 @@
 }
 .codeplayer-splitter-vertical {
   flex-direction: column;
+}
+// 翻转布局（组件的 reverse 属性）：只对调两个面板的显示顺序，DOM 与里面的内容不动，
+// 分隔条换到 left 面板的另一条边上
+.codeplayer-splitter.is-reversed {
+  flex-direction: row-reverse;
+  .dragger {
+    right: auto;
+    left: -3px;
+  }
+  .vertical-dragger {
+    bottom: auto;
+    top: -3px;
+  }
+  &.codeplayer-splitter-vertical {
+    flex-direction: column-reverse;
+  }
 }

@@ -17,7 +17,13 @@ export interface ParsedAiReply {
 }
 
 // ```ts:main.ts  |  ```vue:src/App.vue  |  ```html:index.html
-const FENCED_BLOCK_RE = /```([\w+-]*)(?::([^`\n]+))?\n([\s\S]*?)```/g;
+/**
+ * 围栏代码块：开头至少 3 个反引号，结束围栏不能短于开头（CommonMark 规则）。
+ * 代码内容里本身含有 ``` 时（比如模板字符串里写 Markdown），模型把外层围栏写成 4 个以上的反引号即可。
+ * 此前只认恰好 3 个：这类代码会在内部的 ``` 处被截断，截出来的半截还是一张合法卡片，可以被接受写入
+ */
+const FENCED_BLOCK_SOURCE = /(`{3,})([\w+-]*)(?::([^`\n]+))?\n([\s\S]*?)\1`*/g;
+const FENCED_BLOCK_RE = new RegExp(FENCED_BLOCK_SOURCE.source, 'g');
 
 /**
  * 文件名合法性：平铺文件名，字符与扩展名规则与文件栏「新建/重命名」完全一致；
@@ -33,7 +39,7 @@ export function parseAiReply(content: string): ParsedAiReply {
   const blocks: ParsedCodeBlock[] = [];
   const text = content.replace(
     FENCED_BLOCK_RE,
-    (match, lang: string, filename: string, code: string) => {
+    (match, _fence: string, lang: string, filename: string, code: string) => {
       const name = (filename ?? '').trim();
       if (name && isValidTargetFilename(name)) {
         blocks.push({ lang: (lang ?? '').trim(), filename: name, code: code.replace(/\n$/, '') });
@@ -72,7 +78,7 @@ export type MessageSegment =
  */
 export function parseMessageSegments(content: string, streaming = true): MessageSegment[] {
   const segments: MessageSegment[] = [];
-  const re = /```([\w+-]*)(?::([^`\n]+))?\n([\s\S]*?)```/g;
+  const re = new RegExp(FENCED_BLOCK_SOURCE.source, 'g');
   let last = 0;
   let match: RegExpExecArray | null;
 
@@ -80,12 +86,12 @@ export function parseMessageSegments(content: string, streaming = true): Message
     if (match.index > last) {
       segments.push({ type: 'text', text: content.slice(last, match.index) });
     }
-    const name = (match[2] ?? '').trim();
+    const name = (match[3] ?? '').trim();
     segments.push({
       type: 'code',
-      lang: (match[1] ?? '').trim(),
+      lang: (match[2] ?? '').trim(),
       filename: name,
-      code: match[3].replace(/\n$/, ''),
+      code: match[4].replace(/\n$/, ''),
     });
     last = match.index + match[0].length;
   }

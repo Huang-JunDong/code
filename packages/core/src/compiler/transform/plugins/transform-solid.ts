@@ -1,6 +1,12 @@
-import * as Babel from '@babel/standalone';
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
-import { detectFramework, collectErrors, getErrorResult, invalidateCompiled } from './utils';
+import {
+  detectFramework,
+  collectErrors,
+  getErrorResult,
+  invalidateCompiled,
+  fileError,
+} from './utils';
+import { loadBabel } from './lazy-compilers';
 
 // Solid JSX 转换：babel-preset-solid 需以 ESM 形式与 @babel/standalone 组合，
 // 其 npm 包（CJS 工厂）在打包环境下与 standalone 内置插件表不兼容（_applyDefaults 冲突），
@@ -15,9 +21,15 @@ async function ensureSolidPreset(): Promise<void> {
   if (presetRegistered) return;
   presetPromise ??= (async () => {
     const solidPreset = (await import(/* @vite-ignore */ SOLID_PRESET_URL)).default;
+    const Babel = await loadBabel();
     Babel.registerPreset('solid', solidPreset);
     presetRegistered = true;
-  })();
+  })().catch((error) => {
+    // 加载失败不缓存：此前失败的 Promise 被永久记住，一次网络失败后
+    // Solid 项目会一直编译成空，只能刷新整页
+    presetPromise = null;
+    throw error;
+  });
   return presetPromise;
 }
 
@@ -47,6 +59,7 @@ export async function transformSolid(params: CompilerPluginParams): Promise<Erro
         const { code, filename } = file;
 
         try {
+          const Babel = await loadBabel();
           const result = Babel.transform(code, {
             filename,
             presets: [['typescript', { isTSX: true, allExtensions: true }], 'solid'],
@@ -54,7 +67,7 @@ export async function transformSolid(params: CompilerPluginParams): Promise<Erro
           file.compiled.js = result?.code || '';
         } catch (error) {
           invalidateCompiled(file);
-          collectErrors(errors, error);
+          collectErrors(errors, fileError(file, error));
         }
       })
     );

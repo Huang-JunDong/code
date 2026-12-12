@@ -119,10 +119,10 @@ function getStyleRanges(text: string): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
   const styleBlockRe = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
   for (const m of text.matchAll(styleBlockRe)) {
-    ranges.push({
-      start: m.index! + m[0].indexOf(m[1]),
-      end: m.index! + m[0].indexOf(m[1]) + m[1].length,
-    });
+    // 内容起点按"匹配尾部往前数"来定：不能用 indexOf(内容)，
+    // 内容很短又恰好出现在开标签属性里时（如 <style scoped="a">a</style>）会定位到属性里
+    const start = m.index! + m[0].length - m[1].length - '</style>'.length;
+    ranges.push({ start, end: start + m[1].length });
   }
   return ranges;
 }

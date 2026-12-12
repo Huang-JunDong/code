@@ -313,11 +313,15 @@ export function activateAutoInsertionSafe(
           const codeEditor = editorApi.getEditors().find((e) => e.getModel() === model);
           if (codeEditor && edit && model.getVersionId() === version) {
             if (typeof edit === 'string') {
-              (
+              // 字符串形式的 snippet（如自动闭合标签 </div>$0）：要交给 snippet 控制器才会插入。
+              // 漏掉 insert 调用的话取到的控制器被直接丢弃，自动闭合静默失效
+              const snippet = (
                 codeEditor as never as {
-                  getContribution: (id: string) => { insert?: (t: string) => void };
+                  getContribution: (id: string) => unknown;
                 }
-              ).getContribution('snippetController2');
+              ).getContribution('snippetController2') as
+                { insert?: (text: string) => void } | undefined;
+              snippet?.insert?.(edit);
             } else {
               model.pushEditOperations([], [toTextEdit(edit)], () => []);
             }

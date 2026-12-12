@@ -1,35 +1,41 @@
 <script lang="ts" setup>
-import { onMounted, ref, watch } from 'vue';
-import tippy from 'tippy.js';
-import type { Instance, Props } from 'tippy.js';
-import { store, Theme } from '@/store';
+import { onMounted, onBeforeUnmount, ref } from 'vue';
+import { store, type Theme } from '@/store';
 import { TooltipText, CodeSizes, LocalThemeKey } from '@/constant';
+import { message } from '@/utils';
+import { useTooltip } from '@/utils/tooltip';
 import RightMenu, { activeClass } from '@/components/menus';
 
-const settingDOM = ref();
-let tippyDOM: Instance<Props> | undefined;
+const settingDOM = ref<HTMLElement>();
+useTooltip(settingDOM, () => TooltipText.Settings);
 
+// div 上的回车 / 空格不会像原生按钮那样自动触发 click（RightMenu 监听的是 click），这里手动派发
+const openByKeyboard = () =>
+  settingDOM.value?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+// 代码区和预览区至少留一个：两个都关掉，主区域就是一片空白
+const togglePane = (pane: 'showCode' | 'showPreview') => {
+  const other = pane === 'showCode' ? 'showPreview' : 'showCode';
+  if (store[pane] && !store[other]) {
+    message('代码编辑器和预览区至少保留一个', { type: 'info' });
+    return false;
+  }
+  store[pane] = !store[pane];
+};
+
+const setTheme = (theme: Theme) => {
+  store.theme = theme;
+  // 存储被禁用的环境（隐私模式 / 沙箱 iframe）下写入会抛错，不影响本次主题切换
+  try {
+    localStorage.setItem(LocalThemeKey, theme);
+  } catch {
+    /* 无法记住主题，仅本次生效 */
+  }
+};
+
+let menu: RightMenu | undefined;
 onMounted(() => {
-  initSettingMenu();
-  watch(
-    () => store.theme,
-    () => {
-      if (tippyDOM) {
-        tippyDOM.destroy();
-      }
-      tippyDOM = tippy(settingDOM.value, {
-        content: TooltipText.Settings,
-        placement: 'bottom',
-        arrow: false,
-        theme: store.theme === 'dark' ? '' : 'light',
-      }) as unknown as Instance<Props>;
-    },
-    { immediate: true }
-  );
-});
-
-const initSettingMenu = () => {
-  new RightMenu(
+  menu = new RightMenu(
     {
       el: settingDOM.value as HTMLElement,
       mode: 'click',
@@ -48,14 +54,14 @@ const initSettingMenu = () => {
         type: 'li',
         text: `代码编辑器`,
         class: store.showCode ? activeClass : '',
-        callback: () => (store.showCode = !store.showCode),
+        callback: () => togglePane('showCode'),
         arrow: true,
       },
       {
         type: 'li',
         text: `预览区`,
         class: store.showPreview ? activeClass : '',
-        callback: () => (store.showPreview = !store.showPreview),
+        callback: () => togglePane('showPreview'),
         arrow: true,
       },
       {
@@ -66,6 +72,8 @@ const initSettingMenu = () => {
         arrow: true,
       },
       { type: 'hr' },
+      // 开关类的项（显示 / 隐藏、翻转）点完菜单留着，方便连着调几项；
+      // 字号 / 主题是"单选一项"，选完菜单收起
       {
         type: 'ul',
         text: '编辑器字号',
@@ -75,6 +83,7 @@ const initSettingMenu = () => {
           class: store.codeSize === size ? activeClass : '',
           callback: () => (store.codeSize = size),
           uniqueActive: true,
+          close: true,
         })),
       },
       {
@@ -87,16 +96,16 @@ const initSettingMenu = () => {
           type: 'li',
           text: item.label,
           class: store.theme === item.value ? activeClass : '',
-          callback: () => {
-            store.theme = item.value as Theme;
-            localStorage.setItem(LocalThemeKey, item.value);
-          },
+          callback: () => setTheme(item.value as Theme),
           uniqueActive: true,
+          close: true,
         })),
       },
     ]
   );
-};
+});
+// 菜单挂在 body 上、触发事件挂在图标上：组件卸载时一并清掉，否则会留在宿主页面上
+onBeforeUnmount(() => menu?.destroy());
 </script>
 
 <template>
@@ -107,6 +116,8 @@ const initSettingMenu = () => {
     aria-label="设置"
     aria-haspopup="menu"
     tabindex="0"
+    @keydown.enter.prevent="openByKeyboard"
+    @keydown.space.prevent="openByKeyboard"
   >
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -223,6 +234,16 @@ const initSettingMenu = () => {
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    // 文字右侧的灰字说明（如这家服务商当前用的模型）
+    .menu-item-hint {
+      margin-left: auto;
+      max-width: 50%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+      color: var(--codeplayer-tertiary-color);
+    }
 
     &:hover {
       color: var(--codeplayer-main-color);
@@ -305,7 +326,7 @@ const initSettingMenu = () => {
 }
 
 // 移动端菜单样式适配
-@media screen and (max-width: 768px) {
+@media screen and (max-width: @breakpoint-mobile) {
   .codeplayer-theme-mac {
     font-size: 13px;
     padding: 5px;

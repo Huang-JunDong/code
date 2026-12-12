@@ -1,6 +1,12 @@
+// 整个包里只在这里输出一次的样式：主题变量、挂在 body 上的浮层（提示条 / 对话框）、视觉精修层。
+// 会被注入进每个样式块的 index.less 只提供变量，规则类文件不要 import 进它。
 @import './index.less';
+@import './variable.less';
 
-* {
+// 只重置组件自己渲染的元素（含挂在 body 上的菜单 / 对话框 / 提示条）。
+// 此前是全局 `*`：宿主页面里 p、ul、h1、button… 的默认内外边距会一并被清零，一挂载组件版面就变。
+// 放在 :where() 里保持零优先级——和原来的 `*` 一样，组件自己或第三方库写的规则总能覆盖它。
+:where(.codeplayer-container, .codeplayer-container *, .codeplayer-right-menu-list, .codeplayer-right-menu-list *, .codeplayer-dialog-mask, .codeplayer-dialog-mask *, .codeplayer-message) {
   margin: 0;
   padding: 0;
 }
@@ -146,15 +152,6 @@
   }
 }
 
-.tippy-content {
-  padding: 4px 8px !important;
-  font-size: 12px;
-}
-.tippy-arrow {
-  width: 8px;
-  height: 8px;
-}
-
 // 小屏对话框：避免超出视口
 @media (max-width: 400px) {
   .codeplayer-dialog-mask .codeplayer-dialog {
@@ -167,7 +164,7 @@
 }
 
 // 移动端对话框适配
-@media (max-width: 768px) {
+@media (max-width: @breakpoint-mobile) {
   .codeplayer-dialog-mask .codeplayer-dialog {
     left: 12px;
     right: 12px;
@@ -177,3 +174,6 @@
     top: 20vh;
   }
 }
+
+// 视觉精修层放在最后：它要覆盖上面以及各组件里的基础样式（同优先级时靠先后顺序取胜）
+@import './polish.less';

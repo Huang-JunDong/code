@@ -1,6 +1,12 @@
 import { transform } from 'sucrase';
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
-import { detectFramework, collectErrors, getErrorResult, invalidateCompiled } from './utils';
+import {
+  detectFramework,
+  collectErrors,
+  getErrorResult,
+  invalidateCompiled,
+  fileError,
+} from './utils';
 
 export async function transformReact(params: CompilerPluginParams): Promise<Error[] | undefined> {
   // 检测是否为 React 项目（需要包含 'react' 在 import-map 中）
@@ -27,7 +33,7 @@ export async function transformReact(params: CompilerPluginParams): Promise<Erro
           file.compiled.js = code;
         } catch (error) {
           invalidateCompiled(file);
-          collectErrors(errors, error);
+          collectErrors(errors, fileError(file, error));
         }
       })
   );

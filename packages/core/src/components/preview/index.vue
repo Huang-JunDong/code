@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, Ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { store } from '@/store';
-import { MapFile } from '@/constant';
 import { Compiler } from '@/compiler';
 import Loading from '../loading/index.vue';
 import { Hooks, CompilerPluginParams, CompilerPluginResult } from '@/compiler/type';
@@ -13,12 +12,33 @@ const emit = defineEmits<{
 }>();
 
 const errors = ref<Error[]>([]);
-const runtimeErrors = ref<Error[]>([]);
+type RuntimeError = Error & { count: number };
+const runtimeErrors = ref<RuntimeError[]>([]);
+// 超出条数上限的运行时错误：只计数，不再逐条展示
+const overflowErrors = ref(0);
 const errorsDismissed = ref(false);
-const allErrors = computed(() => [
-  ...errors.value.map((e) => ({ kind: 'compile', message: e.message, stack: e.stack })),
-  ...runtimeErrors.value.map((e) => ({ kind: 'runtime', message: e.message, stack: e.stack })),
-]);
+const allErrors = computed(() => {
+  const list: Array<{ kind: string; message: string; stack?: string; count: number }> = [
+    ...errors.value.map((e) => ({ kind: 'compile', message: e.message, stack: e.stack, count: 1 })),
+    ...runtimeErrors.value.map((e) => ({
+      kind: 'runtime',
+      message: e.message,
+      // 浮层里只展示消息本身：运行时错误的调用栈指向的是预览内部（about:srcdoc 的行号对不上用户
+      // 的文件），放进浮层只会干扰；完整调用栈随 error 事件交给宿主
+      stack: undefined,
+      count: e.count,
+    })),
+  ];
+  if (overflowErrors.value > 0) {
+    list.push({
+      kind: 'runtime',
+      message: `…另有 ${overflowErrors.value} 条报错未展示（预览里有代码在反复抛错）`,
+      stack: undefined,
+      count: 1,
+    });
+  }
+  return list;
+});
 const readyEmitted = ref(false);
 const previewDOM = ref() as Ref<HTMLDivElement>;
 const iframe = ref<HTMLIFrameElement>();
@@ -59,16 +79,18 @@ const DISPLAY_LOADING_DELAY = 1500;
 let lastContentHash = '';
 
 // 防抖刷新函数：先用 WASM 哈希检测内容是否真正变更，未变更则跳过昂贵的编译管线
+const contentKeyOf = () =>
+  Object.keys(store.files)
+    .sort()
+    .map((name) => name + '\u0000' + (store.files[name]?.code ?? ''))
+    .join('\u0001');
+
 function debouncedRefresh() {
   if (debounceTimer) {
     clearTimeout(debounceTimer);
   }
   debounceTimer = setTimeout(async () => {
-    const hashInput = Object.keys(store.files)
-      .sort()
-      .map((name) => name + '\u0000' + (store.files[name]?.code ?? ''))
-      .join('\u0001');
-    const hash = await contentHash(hashInput);
+    const hash = await contentHash(contentKeyOf());
     if (hash === lastContentHash) return;
     lastContentHash = hash;
     runSandbox(DISPLAY_LOADING_DELAY);
@@ -79,6 +101,22 @@ function emitErrorEvent() {
   emit('error', [...errors.value, ...runtimeErrors.value]);
 }
 
+// 运行时错误浮层的条数上限：预览里如果有代码在循环抛错（定时器 / 渲染死循环），
+// 不能让它无限往浮层里塞节点
+const MAX_RUNTIME_ERRORS = 50;
+// 消息 → 已记录的错误及其在数组里的位置（同一条错误反复出现时合并计数）
+const runtimeErrorIndex = new Map<string, { error: RuntimeError; position: number }>();
+let errorEmitTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleErrorEvent() {
+  // 连续抛错时每条都会走到这里：合并到下一拍再通知宿主，避免一秒触发成百上千次 error 事件
+  if (errorEmitTimer) return;
+  errorEmitTimer = setTimeout(() => {
+    errorEmitTimer = null;
+    emitErrorEvent();
+  }, 50);
+}
+
 // 接收 iframe 内运行时错误（srcdoc 运行时垫片 postMessage 上报）与控制台开关同步
 const handleRuntimeMessage = (event: MessageEvent) => {
   if (event.source !== iframe.value?.contentWindow) return;
@@ -86,6 +124,7 @@ const handleRuntimeMessage = (event: MessageEvent) => {
     __codeplayer_runtime_error__?: boolean;
     __codeplayer_console_toggled?: boolean;
     message?: string;
+    stack?: string;
   } | null;
   if (!data) return;
   if (data.__codeplayer_console_toggled !== undefined) {
@@ -94,13 +133,34 @@ const handleRuntimeMessage = (event: MessageEvent) => {
     return;
   }
   if (data.__codeplayer_runtime_error__ === true) {
-    runtimeErrors.value = [
-      ...runtimeErrors.value,
-      new Error(String(data.message || 'Unknown error')),
-    ];
+    const message = String(data.message || 'Unknown error');
+    const recorded = runtimeErrorIndex.get(message);
+    if (recorded) {
+      // 同一条错误只留一条、累加次数。替换数组元素而不是改属性：数组里存的是原始 Error 对象，
+      // 直接改它的属性不会触发更新
+      const next = Object.assign(new Error(message), { count: recorded.error.count + 1 });
+      next.stack = recorded.error.stack;
+      runtimeErrors.value.splice(recorded.position, 1, next);
+      recorded.error = next;
+    } else if (runtimeErrors.value.length >= MAX_RUNTIME_ERRORS) {
+      overflowErrors.value += 1;
+    } else {
+      const error = Object.assign(new Error(message), { count: 1 });
+      // 调用栈用预览里抛出时的真实调用栈（随 error 事件交给宿主）：在这里 new Error 得到的是
+      // 宿主一侧的调用栈，指向组件内部，对使用者没有意义
+      if (typeof data.stack === 'string' && data.stack) error.stack = data.stack;
+      runtimeErrorIndex.set(message, { error, position: runtimeErrors.value.length });
+      runtimeErrors.value.push(error);
+    }
     errorsDismissed.value = false;
-    emitErrorEvent();
+    scheduleErrorEvent();
   }
+};
+
+const resetRuntimeErrors = () => {
+  runtimeErrors.value = [];
+  overflowErrors.value = 0;
+  runtimeErrorIndex.clear();
 };
 
 onMounted(() => {
@@ -116,6 +176,10 @@ onUnmounted(() => {
     clearTimeout(loadingTimer);
     loadingTimer = null;
   }
+  if (errorEmitTimer) {
+    clearTimeout(errorEmitTimer);
+    errorEmitTimer = null;
+  }
 });
 
 // eruda 调试工具源码本地打包（按需动态加载原始源码，内联进预览文档）
@@ -128,11 +192,12 @@ async function loadErudaSource(): Promise<string> {
 }
 
 const erudaPlugin = (hooks: Hooks) => {
-  if (store.showEruda === false) {
-    return;
-  }
-
   hooks.hook('before-emit', async (_: CompilerPluginParams, items: CompilerPluginResult) => {
+    // 每次生成预览文档时判断（而不是在注册插件时判断一次）：
+    // 编译器实例只创建一次，注册时关着的话运行中再打开也不会生效
+    if (store.showEruda === false) {
+      return;
+    }
     const source = await loadErudaSource();
     // eruda 为 UMD 包：以内联经典脚本形式进入预览文档（self 即 window）
     // 控制台开关通过 postMessage 与宿主双向同步；安全区适配由垫片提供的
@@ -152,10 +217,13 @@ const erudaPlugin = (hooks: Hooks) => {
   });
 };
 
-const compiler = new Compiler({
-  plugins: [erudaPlugin],
-  vueVersion: store.vueVersion,
-});
+// 编译器在构造时就按 Vue 版本选好了转换插件：运行中把 vueVersion 从 3 改成 2（或反过来）需要重建
+const createCompiler = () =>
+  new Compiler({
+    plugins: [erudaPlugin],
+    vueVersion: store.vueVersion,
+  });
+let compiler = createCompiler();
 
 watch(
   () => store.openConsole,
@@ -168,8 +236,19 @@ watch(
   }
 );
 
+let mounted = false;
 onMounted(() => {
   renderSandbox();
+  mounted = true;
+});
+
+// 调试面板开关 / Vue 版本在运行中被改掉：重建预览才生效（此前要等到下一次编辑）
+watch([() => store.showEruda, () => store.vueVersion], ([, version]) => {
+  // 编译器在构造时就按 Vue 版本选好了转换插件，版本变了得整个重建
+  if (version !== compiler.vueVersion) {
+    compiler = createCompiler();
+  }
+  if (mounted) renderSandbox();
 });
 
 // watch edit file
@@ -179,30 +258,18 @@ watch(
     if (newV?.[0] !== oldV?.[0]) {
       return;
     }
-    if (store.activeFile === MapFile) {
-      renderSandbox();
-    } else {
-      debouncedRefresh();
-    }
+    // import-map.json 也走防抖：此前每敲一个字符就整页重建一次预览
+    debouncedRefresh();
   },
   { deep: true }
 );
 
-// watch add a new file or delete a file
+// watch add / delete / rename a file
+// 监听的是"文件名清单"这个字符串：此前是 deep watch 再比较新旧值，
+// 而 getter 每次返回同一个对象，新旧值永远相同，新增 / 删除文件后预览要等到下一次编辑才刷新
 watch(
-  () => store.files,
-  (newV, oldV) => {
-    const newFiles = Object.keys(newV).sort();
-    const oldFiles = Object.keys(oldV).sort();
-    if (
-      newFiles.length === oldFiles.length &&
-      newFiles.every((file, index) => file === oldFiles[index])
-    ) {
-      return;
-    }
-    debouncedRefresh();
-  },
-  { deep: true }
+  () => Object.keys(store.files).sort().join('\u0001'),
+  () => debouncedRefresh()
 );
 
 watch(() => store.rerenderID, renderSandbox);
@@ -230,10 +297,14 @@ async function runSandbox(loadingDelay = 0) {
   }
 
   const currentRunId = ++runId;
+  // 记下本轮运行对应的内容：随后若只因"文件清单变化"等触发防抖刷新，内容没变就不会白跑一遍
+  const contentHashOfRun = await contentHash(contentKeyOf()).catch(() => null);
+  if (currentRunId !== runId) return;
+  if (contentHashOfRun !== null) lastContentHash = contentHashOfRun;
   beginLoading(loadingDelay);
   createFreshIframe();
   // 新一轮运行：清空上一轮的运行时错误，避免同一条错误跨刷新重复展示
-  runtimeErrors.value = [];
+  resetRuntimeErrors();
   errorsDismissed.value = false;
 
   const result: { errors: Error[] } = { errors: [] };
@@ -285,8 +356,16 @@ function dismissErrors() {
   errorsDismissed.value = true;
 }
 
-function formatError(err: { kind: string; message: string; stack?: string }): string {
-  return (err.kind === 'runtime' ? '[Runtime] ' : '[Compile] ') + (err.stack || err.message);
+function formatError(err: {
+  kind: string;
+  message: string;
+  stack?: string;
+  count?: number;
+}): string {
+  const prefix = err.kind === 'runtime' ? '[Runtime] ' : '[Compile] ';
+  // 同一条错误反复出现时带上次数（见 handleRuntimeMessage 的合并逻辑）
+  const repeated = err.count && err.count > 1 ? `×${err.count}  ` : '';
+  return prefix + repeated + (err.stack || err.message);
 }
 </script>
 

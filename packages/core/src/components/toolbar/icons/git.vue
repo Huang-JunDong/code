@@ -1,33 +1,15 @@
 <script lang="ts" setup>
-import { store } from '@/store';
-import { watch, ref, onMounted } from 'vue';
-import tippy from 'tippy.js';
-import type { Instance, Props } from 'tippy.js';
+import { ref } from 'vue';
 import { TooltipText } from '@/constant';
+import { store } from '@/store';
+import { useTooltip } from '@/utils/tooltip';
 
-const reference = ref();
-let tippyDOM: Instance<Props> | undefined;
-
-onMounted(() => {
-  watch(
-    () => store.theme,
-    () => {
-      if (tippyDOM) {
-        tippyDOM.destroy();
-      }
-      tippyDOM = tippy(reference.value, {
-        content: TooltipText.Github,
-        placement: 'bottom',
-        arrow: false,
-        theme: store.theme === 'dark' ? '' : 'light',
-      }) as unknown as Instance<Props>;
-    },
-    { immediate: true }
-  );
-});
+const reference = ref<HTMLElement>();
+useTooltip(reference, () => TooltipText.Github);
 
 function viewGithub() {
-  window.open(store.github, '_blank');
+  // noopener：新页面拿不到 window.opener，地址里即使被塞进第三方页面也无法反向操作本页
+  window.open(store.github, '_blank', 'noopener,noreferrer');
 }
 </script>
 

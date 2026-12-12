@@ -1,30 +1,10 @@
 <script lang="ts" setup>
-import { onMounted, ref, watch } from 'vue';
-import tippy from 'tippy.js';
-import type { Instance, Props } from 'tippy.js';
-import { store } from '@/store';
+import { ref } from 'vue';
 import { aiStore } from '@/ai/store';
+import { useTooltip } from '@/utils/tooltip';
 
-const reference = ref();
-let tippyDOM: Instance<Props> | undefined;
-
-onMounted(() => {
-  watch(
-    () => store.theme,
-    () => {
-      if (tippyDOM) {
-        tippyDOM.destroy();
-      }
-      tippyDOM = tippy(reference.value, {
-        content: 'AI 助手',
-        placement: 'bottom',
-        arrow: false,
-        theme: store.theme === 'dark' ? '' : 'light',
-      }) as unknown as Instance<Props>;
-    },
-    { immediate: true }
-  );
-});
+const reference = ref<HTMLElement>();
+useTooltip(reference, () => 'AI 助手');
 
 function toggle() {
   aiStore.panelOpen = !aiStore.panelOpen;

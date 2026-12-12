@@ -1,7 +1,23 @@
 let dialogRef: HTMLDivElement | null = null;
+let dialogKeydown: ((e: KeyboardEvent) => void) | null = null;
 
 const CLOSE_ICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 10.586l4.95-4.95 1.414 1.414-4.95 4.95 4.95 4.95-1.414 1.414-4.95-4.95-4.95 4.95-1.414-1.414 4.95-4.95-4.95-4.95L7.05 5.636z"/></svg>';
+
+/**
+ * 关闭当前打开的对话框（不触发任何回调）。
+ * 对话框挂在 body 上，组件卸载时要调用，否则会留在宿主页面上。
+ */
+export const closeDialog = () => {
+  const mask = dialogRef;
+  if (!mask) return;
+  dialogRef = null;
+  mask.remove();
+  if (dialogKeydown) {
+    document.removeEventListener('keydown', dialogKeydown);
+    dialogKeydown = null;
+  }
+};
 
 // 通过 DOM API 构建对话框（title / content 为用户可控文本，禁用 innerHTML 拼接以防 XSS）
 export const dialog = (options: {
@@ -12,12 +28,13 @@ export const dialog = (options: {
   cancel?: () => void;
   confirm?: () => void;
 }) => {
-  if (dialogRef) {
-    dialogRef.remove();
-    dialogRef = null;
-  }
-  dialogRef = document.createElement('div');
-  dialogRef.className = 'codeplayer-dialog-mask';
+  closeDialog();
+  // 关闭后把焦点还给它来时所在的元素
+  const previouslyFocused = document.activeElement as HTMLElement | null;
+
+  const mask = document.createElement('div');
+  mask.className = 'codeplayer-dialog-mask';
+  dialogRef = mask;
 
   const dialogEl = document.createElement('div');
   dialogEl.className = 'codeplayer-dialog';
@@ -49,23 +66,31 @@ export const dialog = (options: {
   buttonsEl.appendChild(confirmButton);
   dialogEl.appendChild(buttonsEl);
 
-  dialogRef.appendChild(dialogEl);
-  document.body.append(dialogRef);
+  mask.appendChild(dialogEl);
+  document.body.append(mask);
 
   const close = () => {
-    dialogRef?.remove();
-    dialogRef = null;
+    // 已被更新的对话框替换、或已被组件卸载清掉
+    if (dialogRef !== mask) return;
+    closeDialog();
+    if (previouslyFocused?.isConnected) previouslyFocused.focus();
   };
-  closeEl.onclick = () => {
+  const cancel = () => {
     close();
     options.cancel?.();
   };
-  cancelButton.onclick = () => {
-    close();
-    options.cancel?.();
+  // Esc = 取消
+  dialogKeydown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') cancel();
   };
+  document.addEventListener('keydown', dialogKeydown);
+
+  closeEl.onclick = cancel;
+  cancelButton.onclick = cancel;
   confirmButton.onclick = () => {
     close();
     options.confirm?.();
   };
+  // 焦点移进对话框：键盘用户可直接操作。删除类操作默认落在"取消"上，避免回车误确认
+  cancelButton.focus();
 };

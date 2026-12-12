@@ -1,4 +1,4 @@
-import { ConfigType, OptionsType, ItemType, LiType, AttrsType } from './type';
+import { ConfigType, OptionsType, ItemType, LiType, AttrsType, MenuPosition } from './type';
 import {
   preventDefault,
   layoutMenuPositionEffect,
@@ -88,11 +88,25 @@ export default class RightMenu {
     // 开始就要阻止本身的默认事件
     preventDefault(e);
 
+    // 点击模式：菜单已经打开时再点一次触发元素 = 收起
+    if (this.config.mode === 'click' && this.menu) {
+      this.destroyMenu();
+      return;
+    }
+
+    // 键盘触发（回车 / 空格派发的合成 click 没有坐标）时，以触发元素定位：左对齐、贴在其下沿
+    const trigger = this.domElement as HTMLElement | null;
+    let base: MenuPosition = e;
+    if (!e.clientX && !e.clientY && trigger) {
+      const rect = trigger.getBoundingClientRect();
+      base = { x: rect.left, y: rect.bottom + 4 };
+    }
+
     // 先移除之前的菜单
     this.destroyMenu();
 
     // 创建菜单骨架
-    this.initSkeleton(e);
+    this.initSkeleton(base);
 
     // // 统计异步创建前, 有没有点击事件
     let flag = false;
@@ -111,7 +125,7 @@ export default class RightMenu {
     // 开始创建菜单栏
     this.menu = this.renderMenu(options);
     // 渲染菜单栏
-    this.initMenu(e, this.menu);
+    this.initMenu(base, this.menu);
 
     // 触发生命周期
     this.config.afterInit?.call(this);
@@ -123,7 +137,7 @@ export default class RightMenu {
    * @param menu { HTMLElement } 菜单标签
    * @returns { void }
    */
-  initMenu(e: MouseEvent, menu: HTMLElement): void {
+  initMenu(e: MenuPosition, menu: HTMLElement): void {
     // 添加到页面上
     document.body.appendChild(menu);
     // 计算一级菜单栏的位置
@@ -135,11 +149,19 @@ export default class RightMenu {
     this.addEvent(window, 'blur', this.destroyMenu.bind(this));
     // 窗口 resize 时销毁菜单栏
     this.addEvent(window, 'resize', this.destroyMenu.bind(this));
+    // 按 Esc 收起
+    this.addEvent(document, 'keydown', (event: Event) => {
+      if ((event as KeyboardEvent).key === 'Escape') this.destroyMenu();
+    });
     // 页面点击时销毁菜单栏
     this.addEvent(document, 'mousedown', (e: any) => {
       const path = e.path || composedPath(e) || [];
       const hasMenu = path?.some((node: HTMLDivElement) => node === menu);
-      if (!hasMenu) this.destroyMenu();
+      // 点击模式下，按在触发元素上不算"点到了菜单外面"：随后的 click 事件负责收起，
+      // 否则这里先收起、click 再重新打开，菜单永远关不掉
+      const onTrigger =
+        this.config.mode === 'click' && path?.some((node: unknown) => node === this.domElement);
+      if (!hasMenu && !onTrigger) this.destroyMenu();
     });
   }
 
@@ -147,7 +169,7 @@ export default class RightMenu {
    * 创建菜单骨架
    * @param e 鼠标点击事件
    */
-  initSkeleton(e: MouseEvent): void {
+  initSkeleton(e: MenuPosition): void {
     // 创建 dom 元素
     const children = new Array(3).fill(null).map(() => {
       return this.createDom('li', { class: 'skeleton' });
@@ -155,7 +177,7 @@ export default class RightMenu {
     const skeleton = this.createDom(
       'ul',
       {
-        class: `codeplayer-right-menu-list codeplayer-theme-${this.config.theme}  codeplayer-theme-${this.config.color}`,
+        class: `codeplayer-right-menu-list codeplayer-theme-${this.config.theme}`,
         style: this.menuStyle,
       },
       children
@@ -281,7 +303,13 @@ export default class RightMenu {
     const attrs = {
       class: [opt.disabled ? 'menu-disabled' : '', opt.type === 'ul' ? 'menu-ul' : ''].join(' '),
     };
-    const li = this.createDom('li', filterAttrs(opt, attrs), [span]);
+    const li = this.createDom(
+      'li',
+      filterAttrs(opt, attrs),
+      opt.hint
+        ? [span, this.createDom('span', { class: 'menu-item-hint' }, [String(opt.hint)])]
+        : [span]
+    );
     if (opt.type === 'li' && opt.arrow) {
       if (li.classList.contains(activeClass)) {
         li.classList.add('arrow-active-item');
@@ -292,7 +320,8 @@ export default class RightMenu {
     }
     if (!opt.disabled && opt.type === 'li' && opt.callback) {
       li.addEventListener('mousedown', (e) => {
-        opt.callback(e);
+        // 回调返回 false 表示这次操作被拒绝（如"代码区和预览区不能同时关掉"）：勾选状态保持不变
+        if (opt.callback(e) === false) return;
         if (opt.uniqueActive) {
           const parent = li.parentElement;
           const item = parent?.querySelector('.' + activeClass);
@@ -330,14 +359,18 @@ export default class RightMenu {
         layoutMenuPositionEffect(li, ul);
       });
       li.addEventListener('mouseleave', (e: any) => {
-        if (!e['toElement']) return;
-        let curr = e['toElement'];
+        // relatedTarget 是标准属性；toElement 只有 Chromium 实现，Firefox 上取不到会直接 return，
+        // 子菜单移开后永远收不起来
+        const next: Node | null =
+          e.relatedTarget ?? (e.toElement as Node | null | undefined) ?? null;
+        if (!next) return;
+        let curr: Node | null = next;
         while (curr) {
           // 如果路径里存在 ul 标签, 就不需要销毁
           if (curr === ul) return;
           curr = curr.parentNode;
         }
-        li.removeChild(ul);
+        if (ul.parentNode === li) li.removeChild(ul);
       });
     }
     return li;

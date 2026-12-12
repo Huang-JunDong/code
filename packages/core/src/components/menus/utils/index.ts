@@ -1,4 +1,11 @@
-import { AttrsType, MenuElement, ATTR_LIST, SPLIT_SYMBOL, LayoutMenuDirection } from '../type';
+import {
+  AttrsType,
+  MenuElement,
+  ATTR_LIST,
+  SPLIT_SYMBOL,
+  LayoutMenuDirection,
+  MenuPosition,
+} from '../type';
 import { computeRectPosition } from './getInfo';
 
 export { ATTR_LIST, SPLIT_SYMBOL, LayoutMenuDirection };
@@ -56,7 +63,7 @@ export const handleStyle = (params: string | { [key: string]: string }): string 
 };
 
 export const layoutMenuPositionEffect = (
-  base: HTMLElement | MouseEvent,
+  base: HTMLElement | MenuPosition,
   menu: MenuElement,
   direction: LayoutMenuDirection = LayoutMenuDirection.Right
 ): void => {

@@ -5,8 +5,11 @@ export type HrType = {
 export type LiType = {
   type: 'li';
   text: string;
+  /** 文字右侧的灰字说明（如这一项当前的取值） */
+  hint?: string;
   disabled?: boolean;
-  callback: EventListener;
+  /** 菜单项被选中；返回 false 表示这次操作被拒绝，菜单的勾选状态保持不变 */
+  callback: (e: Event) => boolean | void;
   close?: boolean;
   uniqueActive?: boolean;
   arrow?: boolean;
@@ -22,6 +25,7 @@ export type ItemType = AttrsType & ElementType;
 export type UlType = {
   type: 'ul';
   text: string;
+  hint?: string;
   disabled?: boolean;
   children: ItemType[];
 };
@@ -60,6 +64,9 @@ export type OptionsType =
 export interface MenuElement extends HTMLElement {
   direction?: LayoutMenuDirection;
 }
+
+/** 菜单定位基准：鼠标事件，或一个视口坐标（键盘触发时由触发元素换算） */
+export type MenuPosition = MouseEvent | { x: number; y: number };
 
 // type RequireKeys = 'el'
 export const ConnectOffset = 5;

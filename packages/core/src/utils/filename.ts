@@ -16,8 +16,10 @@ export const VALID_EXTENSIONS = [
   '.html',
 ];
 
-// 非法字符：路径分隔符 / 控制字符 / HTML 敏感字符
-export const INVALID_FILENAME_RE = /[\\/<>"'|`#$%^&{}[\];\s]/;
+// 非法字符：路径分隔符 / 控制字符 / HTML 敏感字符。
+// ? * : 也算非法：它们在 URL 里有含义（Monaco 用 file:/// 名字构造模型 URI 时 ? 后面会被当成查询串），
+// Windows 文件名也不允许
+export const INVALID_FILENAME_RE = /[\\/<>"'|`#$%^&{}[\];\s?*:]/;
 
 /** 文件名是否包含非法字符（空白、路径分隔符、特殊符号等） */
 export function hasInvalidFilenameChar(filename: string): boolean {

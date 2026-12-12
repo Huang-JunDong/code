@@ -1,30 +1,12 @@
 <script lang="ts" setup>
-import { store } from '@/store';
-import { onMounted, ref, watch } from 'vue';
-import tippy from 'tippy.js';
-import type { Instance, Props } from 'tippy.js';
+import { ref } from 'vue';
 import { TooltipText } from '@/constant';
+import { store } from '@/store';
+import { useTooltip } from '@/utils/tooltip';
 
-const reference = ref();
-let tippyDOM: Instance<Props> | undefined;
-
-onMounted(() => {
-  watch(
-    () => [store.theme, store.openConsole],
-    () => {
-      if (tippyDOM) {
-        tippyDOM.destroy();
-      }
-      tippyDOM = tippy(reference.value, {
-        content: TooltipText.ToggleConsole(store.openConsole),
-        placement: 'bottom',
-        arrow: false,
-        theme: store.theme === 'dark' ? '' : 'light',
-      }) as unknown as Instance<Props>;
-    },
-    { immediate: true }
-  );
-});
+const reference = ref<HTMLElement>();
+// 控制台打开 / 关闭后按钮文案跟着变
+useTooltip(reference, () => TooltipText.ToggleConsole(store.openConsole));
 
 function toggle() {
   store.openConsole = !store.openConsole;

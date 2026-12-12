@@ -1,35 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue';
-import tippy from 'tippy.js';
-import type { Instance, Props } from 'tippy.js';
+import { ref } from 'vue';
 import { TooltipText } from '@/constant';
-import { store } from '@/store';
+import { useTooltip } from '@/utils/tooltip';
 
 const emit = defineEmits(['click']);
-const reference = ref();
-let tippyDOM: Instance<Props> | undefined;
-
-onMounted(() => {
-  watch(
-    () => store.theme,
-    () => {
-      if (tippyDOM) {
-        tippyDOM.destroy();
-      }
-      tippyDOM = tippy(reference.value, {
-        content: TooltipText.RenameFile,
-        placement: 'bottom',
-        arrow: false,
-        theme: store.theme === 'dark' ? '' : 'light',
-      }) as unknown as Instance<Props>;
-    },
-    { immediate: true }
-  );
-});
-
-onUnmounted(() => {
-  tippyDOM?.destroy();
-});
+const reference = ref<HTMLElement>();
+useTooltip(reference, () => TooltipText.RenameFile);
 </script>
 <template>
   <div

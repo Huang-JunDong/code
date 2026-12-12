@@ -1,8 +1,7 @@
 import OnlineEditor from './components/index.vue';
-import '@/style/global.less';
-import '@/style/index.less';
 import 'tippy.js/dist/tippy.css';
-import 'tippy.js/themes/light.css';
+// tooltip 用组件自己的主题（见 style/variable.less），不再依赖 tippy 的 light 主题样式
+import '@/style/global.less';
 export type { OnlineEditorOptions, AppType, Control } from './type';
 export type { EditorExportFile } from './type';
 

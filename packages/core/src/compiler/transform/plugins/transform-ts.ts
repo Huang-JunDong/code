@@ -1,6 +1,6 @@
 import { transform } from 'sucrase';
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
-import { invalidateCompiled } from './utils';
+import { invalidateCompiled, fileError } from './utils';
 
 export async function transformTS(params: CompilerPluginParams): Promise<Error[] | undefined> {
   const { fileMap } = params;
@@ -24,7 +24,7 @@ export async function transformTS(params: CompilerPluginParams): Promise<Error[]
           file.compiled.js = code;
         } catch (error) {
           invalidateCompiled(file);
-          errors.push(error as Error);
+          errors.push(fileError(file, error));
         }
       })
   );

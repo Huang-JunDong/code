@@ -1,38 +1,23 @@
 <script lang="ts" setup>
-import { store } from '@/store';
-import { watch, ref, onMounted } from 'vue';
-import tippy from 'tippy.js';
-import type { Instance, Props } from 'tippy.js';
+import { ref } from 'vue';
 import { TooltipText } from '@/constant';
-import { message } from '@/utils';
+import { store } from '@/store';
+import { message, copyText } from '@/utils';
+import { useTooltip } from '@/utils/tooltip';
 
-const reference = ref();
-let tippyDOM: Instance<Props> | undefined;
-
-onMounted(() => {
-  watch(
-    () => store.theme,
-    () => {
-      if (tippyDOM) {
-        tippyDOM.destroy();
-      }
-      tippyDOM = tippy(reference.value, {
-        content: TooltipText.Share,
-        placement: 'bottom',
-        arrow: false,
-        theme: store.theme === 'dark' ? '' : 'light',
-      }) as unknown as Instance<Props>;
-    },
-    { immediate: true }
-  );
-});
+const reference = ref<HTMLElement>();
+useTooltip(reference, () => TooltipText.Share);
 
 async function share() {
   try {
-    await navigator.clipboard.writeText(location.href);
+    // 链接带上 share=1：打开它的人应该看到现在这份代码。宿主页面每次都会传 initFiles 时，
+    // 组件默认以 initFiles 为准，不加这个标记的话分享出去的链接打开后是宿主的初始代码
+    const url = new URL(location.href);
+    url.searchParams.set('share', '1');
+    await copyText(url.href);
     message('已将链接复制至剪切板', { type: 'success' });
-  } catch (error) {
-    // 非 HTTPS 环境或权限被拒绝时降级提示
+  } catch {
+    // 两种复制方式都不可用（极少数环境）：提示手动复制
     message('复制失败，请手动复制浏览器地址栏链接', { type: 'danger' });
   }
 }

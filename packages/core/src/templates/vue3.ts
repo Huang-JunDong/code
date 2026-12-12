@@ -52,9 +52,9 @@ const importMap = `
 }
 `.trim();
 
+// 不要写 `/// <reference types="vite/client" />`：浏览器里没有 vite 的类型可解析，
+// 这一行只会让语言服务去 npm 上探测 @types/vite（每次打开项目都多两个 404 请求）
 const envDts = `
-/// <reference types="vite/client" />
-
 declare module '*.vue'
 declare module '*.css'
 declare module '*.less'

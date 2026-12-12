@@ -1,6 +1,6 @@
-import less from 'less';
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
-import { invalidateCompiled } from './utils';
+import { invalidateCompiled, fileError } from './utils';
+import { loadLess } from './lazy-compilers';
 
 export async function transformLess(params: CompilerPluginParams): Promise<Error[] | undefined> {
   const { fileMap } = params;
@@ -14,11 +14,12 @@ export async function transformLess(params: CompilerPluginParams): Promise<Error
         let { code } = file;
 
         try {
+          const less = (await loadLess()).default;
           code = (await less.render(code)).css;
           file.compiled.css = code;
         } catch (error) {
           invalidateCompiled(file);
-          errors.push(error as Error);
+          errors.push(fileError(file, error));
         }
       })
   );

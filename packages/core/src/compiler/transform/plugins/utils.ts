@@ -40,6 +40,18 @@ export function getErrorResult(errors: Error[]): Error[] | undefined {
 }
 
 /**
+ * 给编译错误补上文件名。
+ * 所有模块最终内联在同一份预览文档里，不带文件名的报错
+ * （如 "Unexpected token (1:32)"、"Undefined variable"）在多文件项目里无法定位。
+ */
+export function fileError(file: { filename: string }, error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  return new Error(
+    message.startsWith(`[${file.filename}]`) ? message : `[${file.filename}] ${message}`
+  );
+}
+
+/**
  * 编译失败时清空该文件的旧编译产物，
  * 避免预览在报错后仍静默使用上一次成功编译的过期代码
  */

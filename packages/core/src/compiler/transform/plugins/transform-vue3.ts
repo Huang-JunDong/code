@@ -11,10 +11,9 @@ import {
   compileTemplate,
   rewriteDefault,
 } from '@vue/compiler-sfc';
-import less from 'less';
-import { compileString as compileSassString } from 'sass';
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
-import { invalidateCompiled } from './utils';
+import { invalidateCompiled, fileError } from './utils';
+import { loadLess, loadSass } from './lazy-compilers';
 
 export const transformVue3 = async (params: CompilerPluginParams): Promise<Error[] | undefined> => {
   const { fileMap } = params;
@@ -28,6 +27,9 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
         const { filename, code, compiled } = file;
 
         const id = hashId(filename);
+        // 报错统一带上文件名：所有模块内联在同一份预览文档里，不带文件名无法定位
+        const pushErrors = (...errs: Error[]) =>
+          _errors.push(...errs.map((e) => fileError(file, e)));
 
         const { errors, descriptor } = parse(code, {
           filename,
@@ -35,7 +37,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
         });
 
         if (errors.length) {
-          _errors.push(...errors);
+          pushErrors(...errors);
           invalidateCompiled(file);
           return;
         }
@@ -46,7 +48,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
         const isTS = scriptLang === 'ts';
 
         if (scriptLang && scriptLang !== 'ts' && scriptLang !== 'js') {
-          _errors.push(new Error(`Only lang="ts" or lang="js" is supported for <script> blocks.`));
+          pushErrors(new Error(`Only lang="ts" or lang="js" is supported for <script> blocks.`));
           invalidateCompiled(file);
           return;
         }
@@ -65,7 +67,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
         }
         const [clientScript, bindings, scriptErrors] = clientScriptResult;
         if (scriptErrors) {
-          _errors.push(...scriptErrors);
+          pushErrors(...scriptErrors);
           invalidateCompiled(file);
           return;
         }
@@ -75,7 +77,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
         if (descriptor.template && !descriptor.scriptSetup) {
           const [code, templateErrors] = await doCompileTemplate(descriptor, id, bindings, isTS);
           if (templateErrors) {
-            _errors.push(...templateErrors);
+            pushErrors(...templateErrors);
             invalidateCompiled(file);
             return;
           }
@@ -97,7 +99,7 @@ export const transformVue3 = async (params: CompilerPluginParams): Promise<Error
         // css 处理
         const [css, styleErrors] = await doCompileStyle(descriptor, id, filename);
         if (styleErrors) {
-          _errors.push(...styleErrors);
+          pushErrors(...styleErrors);
           invalidateCompiled(file);
           return;
         }
@@ -126,19 +128,25 @@ async function doCompileStyle(
     }
 
     let source = style.content;
-    const errors = [];
 
     if (style.lang === 'less') {
       try {
+        const less = (await loadLess()).default;
         source = (await less.render(source)).css;
       } catch (error) {
-        errors.push(new Error(String(error)));
+        // 预处理器报错就直接返回。此前只是先记下错误、继续交给 postcss：
+        // postcss 能解析 $变量 / less 嵌套而不报错，于是未编译的源码被当成 CSS 输出，错误被吞掉
+        return ['', [new Error(String(error))]];
       }
     } else if (style.lang === 'scss' || style.lang === 'sass') {
       try {
-        source = compileSassString(source).css;
+        // lang="sass" 是缩进语法，必须显式指定；按 SCSS 解析必然报错
+        const { compileString: compileSassString } = await loadSass();
+        source = compileSassString(source, {
+          syntax: style.lang === 'sass' ? 'indented' : 'scss',
+        }).css;
       } catch (error) {
-        errors.push(new Error(String(error)));
+        return ['', [new Error(String(error))]];
       }
     }
 
@@ -157,11 +165,7 @@ async function doCompileStyle(
       const firstError = styleResult.errors[0];
       const errorMessage = typeof firstError === 'string' ? firstError : firstError.message;
       if (!errorMessage?.includes('pathToFileURL')) {
-        const allErrors = [
-          ...errors,
-          ...styleResult.errors.map((e) => (typeof e === 'string' ? new Error(e) : e)),
-        ];
-        return ['', allErrors];
+        return ['', styleResult.errors.map((e) => (typeof e === 'string' ? new Error(e) : e))];
       }
       // proceed even if css compile errors
     }

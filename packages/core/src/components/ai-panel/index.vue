@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onUnmounted } from 'vue';
-import { aiStore, aiConfig, pushMessage, clearMessages } from '@/ai/store';
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
+import {
+  aiStore,
+  aiConfig,
+  pushMessage,
+  clearMessages,
+  activeSettings,
+  switchAiProvider,
+} from '@/ai/store';
 import type { AiChatMessage } from '@/ai/store';
-import { getPreset } from '@/ai/providers';
+import { AI_PROVIDERS } from '@/ai/providers';
 import { streamChat, describeAiError } from '@/ai/client';
 import type { AiChatMessageParam } from '@/ai/client';
 import {
@@ -19,6 +26,8 @@ import type { PendingFileChange } from '@/ai/diff';
 import { aiSelection, clearAiSelection } from '@/ai/selection';
 import { estimateTokens, formatTokens } from '@/ai/usage';
 import { dialog } from '@/utils';
+import { store } from '@/store';
+import RightMenu, { activeClass } from '@/components/menus';
 import ConfigModal from './config-modal.vue';
 
 type CodeSegment = Extract<MessageSegment, { type: 'code' }>;
@@ -42,11 +51,20 @@ const suggestions = [
 
 const hasSelection = computed(() => aiSelection.text.length > 0);
 
+/** 当前服务商实际生效的请求参数：地址、模型、密钥都是这一家自己保存的 */
+const active = computed(() => activeSettings(aiConfig));
 const canSend = computed(
   () =>
-    !aiStore.streaming && input.value.trim().length > 0 && !!aiConfig.baseUrl && !!aiConfig.model
+    !aiStore.streaming &&
+    input.value.trim().length > 0 &&
+    !!active.value.baseUrl &&
+    !!active.value.model
 );
-const modelLabel = computed(() => aiConfig.model || '未配置模型');
+// 预设名里的括号说明（如 "Anthropic（Claude）"）在顶栏的小胶囊里放不下，只留主体
+const providerShortName = computed(() => active.value.preset.label.replace(/（.*?）/g, '').trim());
+const modelLabel = computed(
+  () => `${providerShortName.value} · ${active.value.model || '未配置模型'}`
+);
 const totalUsage = computed(() => formatTokens(aiStore.usage.prompt + aiStore.usage.completion));
 
 // ---------- 消息渲染 ----------
@@ -101,6 +119,16 @@ function scrollBottom() {
   });
 }
 
+/**
+ * 消息区是否贴近底部。流式输出时只有原本就贴着底部才自动跟随——
+ * 用户往上翻看早先的内容时，不能每个增量都把视图拽回底部
+ */
+function isNearBottom() {
+  const el = messagesEl.value;
+  if (!el) return true;
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+}
+
 function autosize() {
   const el = inputEl.value;
   if (!el) return;
@@ -153,8 +181,8 @@ async function send() {
   if (!question || aiStore.streaming) return;
   // 点击发送与回车发送走同一道校验。此前回车不校验接口地址：地址为空时请求会
   // 以相对路径发到宿主网站自己的域名下（连同密钥和对话内容）
-  if (!aiConfig.apiKey || !aiConfig.baseUrl || !aiConfig.model) {
-    aiStore.configOpen = true;
+  if (!active.value.apiKey || !active.value.baseUrl || !active.value.model) {
+    openConfig();
     return;
   }
 
@@ -186,16 +214,18 @@ async function send() {
   aiStore.usage.prompt += estimateTokens(promptText);
 
   try {
+    const { preset, baseUrl, apiKey, model } = active.value;
     const full = await streamChat({
-      api: getPreset(aiConfig.providerId).api,
-      baseUrl: aiConfig.baseUrl,
-      apiKey: aiConfig.apiKey,
-      model: aiConfig.model,
+      api: preset.api,
+      baseUrl,
+      apiKey,
+      model,
       messages: params,
       signal: abortController.signal,
       onDelta: (text) => {
+        const follow = isNearBottom();
         assistant.content += text;
-        scrollBottom();
+        if (follow) scrollBottom();
       },
     });
     assistant.content = full || assistant.content;
@@ -314,22 +344,103 @@ function rejectAll(changes: PendingFileChange[]) {
 function undoChanges(message: AiChatMessage) {
   const applied = message.changes?.filter((c) => c.state === 'accepted') ?? [];
   if (!applied.length) return;
-  revertChanges(
-    applied.map((c) => ({ filename: c.filename, code: c.oldCode })),
-    message.changes
-  );
-  message.reverted = true;
+  const doUndo = () => {
+    revertChanges(
+      applied.map((c) => ({ filename: c.filename, code: c.oldCode })),
+      message.changes
+    );
+    message.reverted = true;
+    void nextTick(scrollBottom);
+  };
+  // 撤销是无条件的快照回滚。文件在这次写入之后又被改过（手动修改、后来又接受了别的变更、
+  // 被重命名或删除）时直接回滚会把这些改动悄悄抹掉——先让用户确认
+  const diverged = applied.filter((c) => (store.files[c.filename]?.code ?? null) !== c.newCode);
+  if (!diverged.length) {
+    doUndo();
+    return;
+  }
+  const names = diverged.map((c) => c.filename).join('、');
+  dialog({
+    title: '撤销会覆盖之后的改动',
+    content: `${names} 在这次 AI 写入之后又被改动过（手动修改、接受了后来的变更，或被重命名 / 删除）。撤销将把${
+      diverged.length > 1 ? '这些文件' : '它'
+    }恢复到 AI 写入之前的内容，之后的改动会丢失。`,
+    confirmText: '仍要撤销',
+    cancelText: '取消',
+    confirm: doUndo,
+  });
 }
 
 function toggleExpand(change: PendingFileChange) {
   change.expanded = !change.expanded;
 }
 
+// ---------- 服务商切换（面板顶部的服务商菜单） ----------
+
+const pillDOM = ref<HTMLElement>();
+let providerMenu: RightMenu | undefined;
+
+/** 打开配置弹窗。providerId 指定定位到哪一家（空串 = 当前使用的这家） */
+function openConfig(providerId = '') {
+  aiStore.configProviderId = providerId;
+  aiStore.configOpen = true;
+}
+
+function closeConfig() {
+  aiStore.configOpen = false;
+  aiStore.configProviderId = '';
+}
+
+/** 某一家服务商现在能不能直接用（接口地址、模型、密钥齐全） */
+function isUsableProvider(providerId: string): boolean {
+  const { baseUrl, model, apiKey } = activeSettings({ ...aiConfig, providerId });
+  return !!baseUrl && !!model && !!apiKey;
+}
+
+/** 键盘（回车 / 空格）打开菜单：RightMenu 监听的是 click，按钮上的回车 / 空格自己派发一次 */
+const openProviderMenu = () =>
+  pillDOM.value?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+onMounted(() => {
+  providerMenu = new RightMenu(
+    { el: pillDOM.value as HTMLElement, mode: 'click', theme: 'mac', minWidth: '220px' },
+    () => [
+      // 每家服务商一项：右侧灰字是这家当前用的模型，没填密钥的标"未配置"。
+      // 配好的点一下就切过去；没配好的切过去并直接打开配置
+      ...AI_PROVIDERS.map((preset) => {
+        const usable = isUsableProvider(preset.id);
+        return {
+          type: 'li' as const,
+          text: preset.label,
+          hint: usable ? activeSettings({ ...aiConfig, providerId: preset.id }).model : '未配置',
+          class: preset.id === aiConfig.providerId ? activeClass : '',
+          arrow: true,
+          uniqueActive: true,
+          close: true,
+          callback: () => {
+            switchAiProvider(preset.id);
+            if (!usable) openConfig(preset.id);
+          },
+        };
+      }),
+      { type: 'hr' as const },
+      {
+        type: 'li' as const,
+        text: '服务配置…',
+        close: true,
+        callback: () => openConfig(),
+      },
+    ]
+  );
+});
+
 onUnmounted(() => {
   // 组件卸载时中止进行中的请求，按"用户中止"处理（不是请求失败）
   stoppedByUser = true;
   abortController?.abort();
   if (copiedTimer) clearTimeout(copiedTimer);
+  // 菜单挂在 body 上，卸载时一并清掉
+  providerMenu?.destroy();
 });
 </script>
 
@@ -345,16 +456,16 @@ onUnmounted(() => {
         AI 助手
       </span>
       <button
+        ref="pillDOM"
         class="ai-model-pill"
         type="button"
-        :title="
-          aiStore.usage.prompt + aiStore.usage.completion > 0
-            ? `累计约 ${aiStore.usage.prompt + aiStore.usage.completion} tokens`
-            : aiConfig.baseUrl
-        "
-        @click="aiStore.configOpen = true"
+        :title="`${active.preset.label} · ${active.model || '未配置模型'}\n${active.baseUrl}\n点击切换服务商`"
+        aria-label="切换 AI 服务商"
+        aria-haspopup="menu"
+        @keydown.enter.prevent="openProviderMenu"
+        @keydown.space.prevent="openProviderMenu"
       >
-        {{ modelLabel }}
+        <span class="ai-model-pill-text">{{ modelLabel }}</span>
         <span v-if="aiStore.usage.prompt + aiStore.usage.completion > 0" class="ai-usage-badge">
           ≈{{ totalUsage }} tok
         </span>
@@ -367,12 +478,7 @@ onUnmounted(() => {
           />
         </svg>
       </button>
-      <button
-        class="ai-head-btn"
-        type="button"
-        title="AI 服务配置"
-        @click="aiStore.configOpen = true"
-      >
+      <button class="ai-head-btn" type="button" title="AI 服务配置" @click="openConfig()">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
           <path
             d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7zm7.4-3.5c0-.5 0-1-.1-1.4l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.3-.8L15.2 3h-4l-.4 2.6c-.5.2-1 .5-1.4.8l-2.4-1-2 3.4 2 1.7a7.4 7.4 0 0 0 0 2.9l-2 1.7 2 3.4 2.5-1c.4.4.9.7 1.4.9l.4 2.6h4l.4-2.6c.5-.2 1-.5 1.4-.8l2.4 1 2-3.4-2.1-1.7c.1-.5.2-1 .2-1.4z"
@@ -479,7 +585,16 @@ onUnmounted(() => {
           <!-- 变更审查：diff 视图 + 逐文件接受/拒绝 -->
           <div v-if="m.changes?.length" class="ai-diff-list">
             <div v-for="c in m.changes" :key="c.filename" class="ai-diff-card" :class="c.state">
-              <div class="ai-diff-head" @click="toggleExpand(c)">
+              <div
+                class="ai-diff-head"
+                role="button"
+                tabindex="0"
+                :aria-expanded="c.expanded"
+                title="展开 / 收起差异"
+                @click="toggleExpand(c)"
+                @keydown.enter.prevent="toggleExpand(c)"
+                @keydown.space.prevent="toggleExpand(c)"
+              >
                 <span class="ai-diff-file">{{ c.filename }}</span>
                 <span class="ai-diff-badge" :class="c.isNew ? 'new' : 'mod'">
                   {{ c.isNew ? '新增' : '修改' }}
@@ -572,9 +687,15 @@ onUnmounted(() => {
           ✕
         </button>
       </div>
-      <!-- 对话历史超出本地存储配额：明确告知，而不是静默停止保存 -->
+      <!-- 对话历史存不进本地存储：明确告知，而不是静默停止保存 -->
       <div v-if="aiStore.persistFailed" class="ai-persist-warning">
-        对话历史过大，已无法继续保存到本地（刷新页面后较早的记录会丢失），建议清空对话
+        <template v-if="aiStore.persistBlocked">
+          当前环境不允许使用本地存储（浏览器禁用了 Cookie，或页面被嵌在受限的 iframe
+          里）：对话记录不会保存，刷新后需要重新配置模型与密钥
+        </template>
+        <template v-else>
+          对话历史过大，已无法继续保存到本地（刷新页面后较早的记录会丢失），建议清空对话
+        </template>
       </div>
       <div class="ai-input-box">
         <textarea
@@ -586,7 +707,11 @@ onUnmounted(() => {
           @input="onTextareaInput"
         />
         <div class="ai-input-actions">
-          <span class="ai-input-model" :title="aiConfig.baseUrl">{{ modelLabel }}</span>
+          <span
+            class="ai-input-model"
+            :title="`${active.preset.label} · ${active.model}\n${active.baseUrl}`"
+            >{{ modelLabel }}</span
+          >
           <button
             v-if="aiStore.streaming"
             class="ai-send-icon stop"
@@ -613,11 +738,11 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="ai-panel-hint">
-        发送内容（含代码）将传输至所选模型服务商 · 密钥仅保存在本地浏览器
+        发送内容（含代码）将传输至所选模型服务商 · 密钥与对话记录仅保存在本地浏览器
       </div>
     </div>
 
-    <ConfigModal v-if="aiStore.configOpen" @close="aiStore.configOpen = false" />
+    <ConfigModal v-if="aiStore.configOpen" @close="closeConfig" />
   </aside>
 </template>
 
@@ -641,7 +766,7 @@ onUnmounted(() => {
   }
 
   // 移动端：全宽抽屉，顶部避让工具栏(36px)与移动端 tabs(40px)，底部避让主页指示条
-  @media (max-width: 768px) {
+  @media (max-width: @breakpoint-mobile) {
     width: 100vw;
     right: -100vw;
     top: 80px;
@@ -659,6 +784,9 @@ onUnmounted(() => {
     .ai-head-btn {
       width: 34px;
       height: 34px;
+    }
+    .ai-model-pill {
+      max-width: 170px;
     }
     .ai-send-icon {
       width: 34px;
@@ -696,6 +824,9 @@ onUnmounted(() => {
       gap: 5px;
       font-weight: 600;
       font-size: 13px;
+      // 顶栏放不下时省略的是服务商胶囊，标题不换行、不收缩
+      flex: none;
+      white-space: nowrap;
       svg {
         color: var(--codeplayer-brand, #1668dc);
       }
@@ -712,7 +843,14 @@ onUnmounted(() => {
       height: 20px;
       padding: 0 10px;
       cursor: pointer;
-      max-width: 170px;
+      // 「服务商 · 模型」放不下时省略，完整内容在 title 里；窄屏时允许收缩，不把顶栏撑出屏幕
+      max-width: 200px;
+      min-width: 0;
+      white-space: nowrap;
+      .ai-model-pill-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
       transition:
         color var(--codeplayer-transition),
         background-color var(--codeplayer-transition);
@@ -720,6 +858,7 @@ onUnmounted(() => {
         color: var(--codeplayer-brand, #1668dc);
       }
       .ai-usage-badge {
+        flex: none;
         font-size: 10px;
         opacity: 0.85;
       }
@@ -728,6 +867,7 @@ onUnmounted(() => {
       flex: 1;
     }
     .ai-head-btn {
+      flex: none;
       border: none;
       background: transparent;
       color: var(--codeplayer-text-secondary, #999);
@@ -981,6 +1121,11 @@ onUnmounted(() => {
           background: var(--codeplayer-hover-bgc, rgba(127, 127, 127, 0.08));
           cursor: pointer;
           user-select: none;
+          // 键盘也能展开 / 收起（回车、空格）
+          &:focus-visible {
+            outline: 2px solid var(--codeplayer-brand, #1668dc);
+            outline-offset: -2px;
+          }
           .ai-diff-file {
             font-size: 11.5px;
             font-family: Consolas, Monaco, 'Courier New', monospace;
@@ -1260,7 +1405,7 @@ onUnmounted(() => {
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-          max-width: 140px;
+          max-width: 220px;
         }
         .ai-send-icon {
           width: 28px;

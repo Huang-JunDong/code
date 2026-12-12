@@ -123,9 +123,8 @@ const ataAwareSetup = ({
     return `${sys.version}:${files.length}:${fp}`;
   };
 
-  // 源文件存在性兜底：内层 languageServiceHost 的 fileExists 基于 sys 注册表。
-  // 注意：此覆盖写在展开副本上，volar 内部使用自身引用（相对导入的实际修复
-  // 是模板 env.d.ts 的 declare module 通配声明）；保留作为结构变化兜底。
+  // 源文件存在性兜底：镜像模型里有的文件一律当作存在。
+  // volar 的模块解析器对 fileExists 是调用时才取 host 上的方法，这里的覆盖是生效的
   const lh = tsHost.languageServiceHost as Record<string, any> | undefined;
   if (lh) {
     const origFileExists = typeof lh.fileExists === 'function' ? lh.fileExists.bind(lh) : undefined;
@@ -133,6 +132,18 @@ const ataAwareSetup = ({
       if (language.scripts.get(URI_Ctor.file(fileName))) return true;
       return origFileExists ? origFileExists(fileName) : false;
     };
+  }
+
+  // TypeScript 解析相对导入前会先确认"所在目录存在"。volar 只给第二级起的目录做了登记，
+  // 项目文件直接放在虚拟根目录 / 下时，根目录被登记成空串，于是 TS 认为 "/" 不存在，
+  // 同一项目里的文件互相 import 全部报「找不到模块」，跳转定义、跨文件类型和补全也随之失效。
+  // 必须补在 sys 上：volar 创建模块解析器时就把 host.directoryExists 绑定成了具体函数，
+  // 之后再替换 host 上的同名方法，解析器看不到
+  const origDirectoryExists =
+    typeof sys.directoryExists === 'function' ? sys.directoryExists.bind(sys) : undefined;
+  if (origDirectoryExists) {
+    sys.directoryExists = (dirName: string) =>
+      dirName === '/' ? true : origDirectoryExists(dirName);
   }
 
   // ATA 死锁缓解：递归预读 import-map 依赖（含类型依赖链）的 package.json 与
@@ -178,8 +189,10 @@ const ataAwareSetup = ({
       // 单个包预读失败忽略（离线降级）
     }
   };
-  // vue 类型链的 @vue/* 同版本注入：避免逐层走 latest 解析
-  if (dependencies['vue']) {
+  // vue 类型链的 @vue/* 同版本注入：避免逐层走 latest 解析。
+  // 只对 Vue 3 生效：Vue 2 的类型都在 vue 包自身里，这些 @vue/* 包根本没有 2.x 的版本，
+  // 按 2.x 的版本号去查只会每个包白报一个 404
+  if (dependencies['vue'] && !dependencies['vue'].startsWith('2')) {
     const v = dependencies['vue'];
     for (const p of [
       '@vue/runtime-dom',

@@ -43,8 +43,32 @@ const templateMap: Record<string, Record<string, string>> = {
  * 根据应用类型获取对应的模板
  */
 export const getTemplate = (appType: string = 'vue3'): Record<string, string> => {
-  return templateMap[appType.toLowerCase()] || TsTemplate;
+  const key = appType.toLowerCase();
+  // 只认表里真实存在的键：appType=__proto__ / constructor 这类值会从对象原型上取到东西，得到一个空编辑器
+  return Object.prototype.hasOwnProperty.call(templateMap, key) ? templateMap[key] : TsTemplate;
 };
+
+/**
+ * 没有给 appType 时，按初始文件的内容推断它属于哪套模板。
+ * 用于补默认 import-map：只给 initFiles 不给 appType 时，此前一律补 JS/TS 模板那一份，
+ * 'vue' 等依赖在里面没有声明，浏览器解析不了，预览一片空白
+ */
+export function inferAppType(files: Record<string, string>, vueVersion: 2 | 3 = 3): string {
+  const names = Object.keys(files);
+  const code = names.map((name) => files[name]).join('\n');
+  // import x from 'pkg' / import('pkg') / require('pkg')
+  const uses = (pkg: string) =>
+    new RegExp(`(?:from\\s*|import\\s*\\(\\s*|require\\s*\\(\\s*)['"]${pkg}(?:['"]|/)`).test(code);
+  if (uses('solid-js')) return 'solid';
+  if (uses('svelte')) return 'svelte';
+  if (uses('react')) return 'react';
+  if (uses('vue')) return vueVersion === 2 ? 'vue2' : 'vue3';
+  // 没有显式的依赖声明时按文件类型推断
+  if (names.some((name) => /\.svelte$/.test(name))) return 'svelte';
+  if (names.some((name) => /\.vue$/.test(name))) return vueVersion === 2 ? 'vue2' : 'vue3';
+  if (names.some((name) => /\.[jt]sx$/.test(name))) return 'react';
+  return '';
+}
 
 /**
  * 获取文件扩展名

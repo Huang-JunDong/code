@@ -3,8 +3,19 @@ import type { File } from '@/compiler';
 import type { Control } from '@/type';
 import { utoa } from '@/utils';
 import { LocalThemeKey } from '@/constant';
+import {
+  DEFAULT_LINK,
+  isFalseParam,
+  isTrueParam,
+  normalizeCodeSize,
+  normalizeExcludeTools,
+  normalizeLink,
+  normalizeTheme,
+  normalizeVueVersion,
+  type Theme,
+} from './options';
 
-export type Theme = 'light' | 'dark';
+export type { Theme };
 export type MobileView = 'code' | 'preview';
 
 // 移动端断点
@@ -91,30 +102,45 @@ function safeParseJson<T>(value: string | null, fallback: T): T {
   return fallback;
 }
 
+/** 上次选择的主题；存储被禁用的环境（第三方 / 沙箱 iframe）下读取会抛错 */
+function readStoredTheme(): Theme {
+  try {
+    return normalizeTheme(
+      typeof localStorage === 'undefined' ? null : localStorage.getItem(LocalThemeKey)
+    );
+  } catch {
+    return 'light';
+  }
+}
+
+/** 地址里的文档 / GitHub 地址：URLSearchParams 已解码一次，不再重复解码（会破坏含 % 的地址） */
+function readLinkParam(key: string): string {
+  return normalizeLink(params.get(key) || null) ?? DEFAULT_LINK;
+}
+
 export const store = reactive<Store>({
   // 文件系统相关
   entry: safeDecodeURIComponent(params.get('entry') || 'index.html'),
   files: {},
   activeFile: safeDecodeURIComponent(params.get('activeFile') || ''),
-  showToolbar: params.get('showToolbar') !== 'false',
-  showFileBar: params.get('showFileBar') !== 'false',
-  showCode: params.get('showCode') !== 'false',
-  showPreview: params.get('showPreview') !== 'false',
-  showEruda: params.get('showEruda') === 'true',
-  openConsole: params.get('openConsole') === 'true',
-  reverse: params.get('reverse') === 'true',
+  showToolbar: !isFalseParam(params.get('showToolbar')),
+  showFileBar: !isFalseParam(params.get('showFileBar')),
+  showCode: !isFalseParam(params.get('showCode')),
+  showPreview: !isFalseParam(params.get('showPreview')),
+  showEruda: isTrueParam(params.get('showEruda')),
+  openConsole: isTrueParam(params.get('openConsole')),
+  reverse: isTrueParam(params.get('reverse')),
   // 预览沙箱隔离（opaque origin），默认开启；关闭后用户代码与宿主同源（遗留行为）
-  sandbox: params.get('sandbox') !== 'false',
-  excludeTools: safeParseJson<Control[]>(params.get('excludeTools'), []),
+  sandbox: !isFalseParam(params.get('sandbox')),
+  excludeTools: normalizeExcludeTools(safeParseJson<unknown>(params.get('excludeTools'), [])),
   editor: null,
   rerenderID: 0,
-  codeSize: Number(params.get('codeSize') || 14),
-  vueVersion: Number(params.get('vueVersion') || 3) as 2 | 3,
-  theme:
-    (params.get('theme') as Theme) || (localStorage.getItem(LocalThemeKey) as Theme) || 'light',
+  codeSize: normalizeCodeSize(params.get('codeSize')),
+  vueVersion: normalizeVueVersion(params.get('vueVersion')) ?? 3,
+  theme: normalizeTheme(params.get('theme'), readStoredTheme()),
   reloadLanguageTools: () => {},
-  document: safeDecodeURIComponent(params.get('document') || 'https://github.com'),
-  github: safeDecodeURIComponent(params.get('github') || 'https://github.com'),
+  document: readLinkParam('document'),
+  github: readLinkParam('github'),
   // 移动端相关
   isMobile: checkIsMobile(),
   mobileView: 'code',
@@ -125,7 +151,7 @@ export const store = reactive<Store>({
 // 监听窗口大小变化，更新移动端状态
 const handleResize = () => {
   store.isMobile = checkIsMobile();
-  // 切换到桌面端时，关闭移动端文件栏
+  // 切换到桌面端，关闭移动端文件栏
   if (!store.isMobile) {
     store.showMobileFileBar = false;
   }
@@ -145,17 +171,49 @@ watch(
     for (const key in store.files) {
       fileMap[key] = store.files[key].code;
     }
-    // 使用 replaceState 同步 hash，避免每次编辑都新增一条浏览器历史记录
+    // 使用 replaceState 同步 hash，避免每次编辑都新增一条浏览器历史记录；
+    // 保留 history.state——宿主的路由库（vue-router 等）把导航状态存在那里
     const url = `${location.pathname}${location.search}#${utoa(JSON.stringify(fileMap))}`;
-    history.replaceState(null, '', url);
+    history.replaceState(history.state, '', url);
   },
   { deep: true }
 );
 
+const THEME_CLASSES: Record<Theme, string> = {
+  light: 'codeplayer-theme-light',
+  dark: 'codeplayer-theme-dark',
+};
+
+/**
+ * 把主题 class 放到 body 上（主题变量的选择器挂在 body 上）。
+ * 只增删组件自己的两个 class——宿主放在 body 上的 class（布局、主题、滚动锁定等）原样保留。
+ * 此前是整体覆盖 body.className，会把宿主的 class 全部冲掉。
+ */
+function applyBodyTheme(theme: Theme) {
+  if (typeof document === 'undefined') return;
+  const body = document.body;
+  if (!body) {
+    // 模块早于 <body> 执行：等 DOM 就绪后再应用
+    document.addEventListener('DOMContentLoaded', () => applyBodyTheme(theme), { once: true });
+    return;
+  }
+  for (const name of Object.values(THEME_CLASSES)) {
+    body.classList.toggle(name, name === THEME_CLASSES[theme]);
+  }
+}
+
+/** 组件卸载时移除放在 body 上的主题 class */
+export function removeBodyTheme() {
+  if (typeof document === 'undefined') return;
+  for (const name of Object.values(THEME_CLASSES)) {
+    document.body?.classList.remove(name);
+  }
+}
+
 watch(
   () => store.theme,
   (val) => {
-    document.body.className = `codeplayer-theme-${val}`;
+    applyBodyTheme(val);
   },
   { immediate: true }
 );
@@ -172,8 +230,8 @@ function syncStoreToUrl(keys: string[]) {
           } else {
             url.searchParams.set(key, String(val));
           }
-          // replaceState：配置项同步到 URL 不应产生历史记录
-          history.replaceState(null, '', url);
+          // replaceState：配置项同步到 URL 不应产生历史记录；保留 history.state（宿主路由的导航状态）
+          history.replaceState(history.state, '', url);
         }
       },
       { deep: true }

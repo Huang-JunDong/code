@@ -134,7 +134,7 @@ function currentTagName(model: monacoEditor.ITextModel, offset: number): string 
 }
 
 export function registerVueTemplateCompletionFallback(): void {
-  languages.registerCompletionItemProvider('vue', {
+  const provider: languages.CompletionItemProvider = {
     triggerCharacters: [' ', '<', ':', '@'],
     async provideCompletionItems(
       model: monacoEditor.ITextModel,
@@ -169,5 +169,8 @@ export function registerVueTemplateCompletionFallback(): void {
 
       return { suggestions: items };
     },
-  });
+  };
+  // 只补语言服务没给的项（见 env.ts 的补全合并），不与它的结果重复
+  (provider as { __supplement?: boolean }).__supplement = true;
+  languages.registerCompletionItemProvider('vue', provider);
 }

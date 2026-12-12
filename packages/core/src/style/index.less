@@ -1,5 +1,8 @@
+// 这个文件只定义 Less 变量，不输出任何 CSS 规则。
+// 它会经 vite.config 的 css.preprocessorOptions.less.additionalData 注入进每个 <style lang="less">，
+// 任何会生成规则的 @import 放进来，都会在每个样式块里各复制一份完整副本
+// （主题变量与精修层曾因此被重复输出了约 30 遍）。
 @import './base.less';
-@import './variable.less';
 
 // 主题色
 @brand: @brand-6; // 主色
@@ -151,7 +154,8 @@
   sans-serif;
 
 // 响应式断点
-@breakpoint-mobile: 768px;
+// JS 判定移动端的条件是 innerWidth < 768（见 store/index.ts 的 MOBILE_BREAKPOINT）。
+// CSS 的 max-width 是"小于等于"，写成 767.98px 两种判定才对得上：
+// 此前写 768px 时，窗口恰好 768px 宽会走桌面布局，却同时套上移动端的样式
+@breakpoint-mobile: 767.98px;
 @breakpoint-tablet: 1024px;
-
-@import './polish.less';

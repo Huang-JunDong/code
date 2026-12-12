@@ -310,6 +310,127 @@ describe('streamChat 协议', () => {
   });
 });
 
+describe('streamChat 流内错误与残留数据', () => {
+  it('流中途服务商下发 error 事件：立刻报错，不把半截回答当成正常完成，也不重试', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const errorEvent = `data: ${JSON.stringify({ error: { message: 'Rate limit reached', code: 'rate_limit' } })}\n\n`;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) =>
+        sseResponse(
+          [
+            [100, openaiDelta('前半')],
+            [200, errorEvent],
+            [300, openaiDelta('出错后的数据不该再被读到')],
+          ],
+          400,
+          init.signal as AbortSignal
+        )
+      )
+    );
+    const deltas: string[] = [];
+    const pending = streamChat(makeOptions((t) => deltas.push(t)));
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: 'AiStreamError',
+      message: '模型服务返回错误：Rate limit reached',
+      code: 'rate_limit',
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await assertion;
+
+    // 已经收到过数据：重试会重复计费
+    expect(lastFetch()).toHaveBeenCalledTimes(1);
+    expect(deltas.join('')).toBe('前半');
+  });
+
+  it('Anthropic 的 error 事件同样识别', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const events = [
+      `data: ${JSON.stringify({ type: 'content_block_delta', delta: { text: '开头' } })}\n\n`,
+      `data: ${JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })}\n\n`,
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) =>
+        sseResponse(evenly(events, 10), 40, init.signal as AbortSignal)
+      )
+    );
+    const options = makeOptions();
+    options.api = 'anthropic';
+    const pending = streamChat(options);
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: 'AiStreamError',
+      code: 'overloaded_error',
+      message: '模型服务返回错误：Overloaded',
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    await assertion;
+  });
+
+  it('error 字段为空的普通数据片不会被误判成错误', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) =>
+        sseResponse(
+          [
+            [10, `data: {"error": null, "choices": [{"delta": {"content": "正常"}}]}\n\n`],
+            [20, openaiDelta('内容')],
+          ],
+          30,
+          init.signal as AbortSignal
+        )
+      )
+    );
+    const pending = streamChat(makeOptions());
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(await pending).toBe('正常内容');
+  });
+
+  it('最后一个事件不带结尾换行：这段增量不丢', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) =>
+        sseResponse(
+          [
+            [10, 'data: {"choices":[{"delta":{"content":"A"}}]}\n\n'],
+            [20, 'data: {"choices":[{"delta":{"content":"B"}}]}'],
+          ],
+          30,
+          init.signal as AbortSignal
+        )
+      )
+    );
+    const pending = streamChat(makeOptions());
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(await pending).toBe('AB');
+  });
+
+  it('非法 JSON 片段被忽略，不影响后面的内容', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) =>
+        sseResponse(
+          [
+            [10, 'data: {不是合法的 JSON\n\n'],
+            [20, openaiDelta('后面')],
+          ],
+          30,
+          init.signal as AbortSignal
+        )
+      )
+    );
+    const pending = streamChat(makeOptions());
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(await pending).toBe('后面');
+  });
+});
+
 describe('describeAiError 提示翻译', () => {
   it('网络层失败提示包含跨域可能', () => {
     expect(describeAiError(new TypeError('Failed to fetch'))).toContain('跨域');

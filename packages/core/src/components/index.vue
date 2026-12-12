@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { watch, computed, ref, onMounted, onUnmounted } from 'vue';
-import { store } from '@/store';
+import { store, removeBodyTheme } from '@/store';
+import { normalizeOption, normalizeVueVersion } from '@/store/options';
 import { atou } from '@/utils';
-import { getTemplate, File } from '@/compiler';
+import { closeDialog, removeMessage } from '@/utils';
+import { getTemplate, inferAppType, File } from '@/compiler';
 import { MapFile } from '@/constant';
 import { OnlineEditorOptions, EditorExportFile } from '@/type';
 import Toolbar from './toolbar/index.vue';
@@ -23,9 +25,6 @@ const emit = defineEmits<{
 const rootEl = ref<HTMLElement>();
 const loaded = ref(false);
 
-const CodeSlotName = computed(() => (store.reverse ? 'right' : 'left'));
-const PreviewSlotName = computed(() => (store.reverse ? 'left' : 'right'));
-
 const exportFiles = computed<EditorExportFile[]>(() => {
   const files = store.files || {};
   return Object.keys(files).map((filename) => {
@@ -40,12 +39,23 @@ const exportFiles = computed<EditorExportFile[]>(() => {
 });
 
 let emitRafId = 0;
+// 上一次通知宿主时的内容签名
+let lastEmitted = '';
+/** 文件名、内容、入口任意一个变了才算"代码变化"；只切换当前打开的文件不算 */
+const signatureOf = () => {
+  const files = store.files || {};
+  const names = Object.keys(files).sort();
+  return `${store.entry}\u0002${names.map((name) => `${name}\u0000${files[name]?.code ?? ''}`).join('\u0001')}`;
+};
 const scheduleEmit = () => {
   if (emitRafId) {
     cancelAnimationFrame(emitRafId);
   }
   emitRafId = requestAnimationFrame(() => {
     emitRafId = 0;
+    const signature = signatureOf();
+    if (signature === lastEmitted) return;
+    lastEmitted = signature;
     emit('codeChange', exportFiles.value);
   });
 };
@@ -79,6 +89,11 @@ onUnmounted(() => {
   }
   window.removeEventListener('load', handleReady);
   document.removeEventListener('DOMContentLoaded', handleReady);
+  // 取掉挂在 body 上的主题 class，不在宿主页面上留痕迹
+  removeBodyTheme();
+  // 还开着的对话框、提示条也挂在 body 上，一并清掉
+  closeDialog();
+  removeMessage();
 });
 
 // ---------- 移动端可视高度自适应 ----------
@@ -146,16 +161,50 @@ onUnmounted(() => {
   vvCleanup = null;
 });
 
+// 运行中修改 mobileHeightVh 时重新计算高度（此前只在挂载时读取一次）
+watch(
+  () => store.mobileHeightVh,
+  () => applyVisualViewportHeight()
+);
+
+/** 页面加载时地址栏里就有的参数：只有它们代表"外部指定"（分享链接 / 刷新还原），优先于宿主配置 */
+const initialParams = new URLSearchParams(location.search);
+
+/** 上一次处理过的宿主配置（逐项记录；内容没变的配置不重复应用） */
+let lastApplied: Record<string, unknown> = {};
+let lastInitFiles: Record<string, string> | undefined;
+let lastAppType: string | undefined;
+let initialized = false;
+
+const sameValue = (a: unknown, b: unknown) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+const sameFiles = (a?: Record<string, string>, b?: Record<string, string>) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+};
+
 const init = () => {
-  const params = new URLSearchParams(location.search);
-  const options = props.options ?? {};
+  const options = (props.options ?? {}) as Record<string, unknown>;
   for (const key in options) {
-    if (key in store && options[key as keyof typeof options] !== undefined) {
-      if (params.get(key) === null) {
-        const value = options[key as keyof typeof options];
-        (store as Record<string, unknown>)[key] = value;
-      }
+    if (!(key in store)) continue;
+    // 宿主没传这一项：保持现状
+    if (options[key] === undefined) continue;
+    const value = normalizeOption(key, options[key]);
+    // undefined / null：值非法（或链接类配置不是 http(s) 地址），忽略
+    if (value === undefined || value === null) continue;
+    const firstTime = !(key in lastApplied);
+    // 首次：地址栏带了这个参数就以地址为准；之后：宿主改了才应用
+    // （此时地址栏里的值已是组件自己同步出去的镜像，不能再反过来压住宿主的修改）
+    const shouldApply = firstTime
+      ? initialParams.get(key) === null
+      : !sameValue(lastApplied[key], value);
+    if (shouldApply) {
+      (store as Record<string, unknown>)[key] = value;
     }
+    lastApplied[key] = value;
   }
 
   if (store.showCode === false && store.showPreview === false) {
@@ -168,33 +217,75 @@ const init = () => {
     store.showMobileFileBar = false;
   }
 
-  initFileSystem();
+  const appType =
+    new URLSearchParams(location.search).get('appType') ||
+    (typeof options.appType === 'string' ? options.appType : '');
+  const initFiles =
+    options.initFiles && typeof options.initFiles === 'object'
+      ? (options.initFiles as Record<string, string>)
+      : undefined;
+  // 只在首次初始化、或宿主真的换了初始文件 / 模板时才重建文件。
+  // 其它配置变化——包括宿主每次渲染传入内容相同的新配置对象（`:options="{ … }"` 的内联写法）——
+  // 不能动用户正在编辑的内容
+  if (!initialized || !sameFiles(lastInitFiles, initFiles) || lastAppType !== appType) {
+    lastInitFiles = initFiles;
+    lastAppType = appType;
+    initFileSystem(initFiles, appType, !initialized);
+  }
+  // 入口 / 当前文件指向不存在的文件（如运行中改了配置）时回落
+  if (store.files && !store.files[store.entry]) {
+    store.entry = Object.keys(store.files)[0] ?? '';
+  }
+  if (store.files && !store.files[store.activeFile]) {
+    store.activeFile = store.entry;
+  }
+  initialized = true;
 };
 
+/** 从地址栏 hash 里读出项目文件（zlib 压缩 + base64 的 JSON）；没有、或解不出任何文件时返回 undefined */
+function readSharedFiles(): Record<string, string> | undefined {
+  if (!location.hash) return undefined;
+  try {
+    const files = JSON.parse(atou(location.hash.slice(1)));
+    if (!files || typeof files !== 'object' || Array.isArray(files)) return undefined;
+    const result: Record<string, string> = {};
+    for (const filename in files) {
+      const code = (files as Record<string, unknown>)[filename];
+      if (typeof code === 'string') result[filename] = code;
+    }
+    return Object.keys(result).length ? result : undefined;
+  } catch (e) {
+    if (import.meta.env.DEV) {
+      console.error('Failed to parse files from hash:', e);
+    }
+    return undefined;
+  }
+}
+
 // 初始化文件系統
-function initFileSystem() {
+function initFileSystem(
+  optionsInitFiles: Record<string, string> | undefined,
+  appType: string,
+  // 页面加载时地址栏里的 hash 才是"分享出来的项目"；之后地址栏里的 hash 是组件自己写回去的镜像
+  useSharedHash: boolean
+) {
   // 依次根据 options.initFiles、serializedState、appType 初始化文件
   const params = new URLSearchParams(location.search);
-  const options = props.options ?? {};
-  const appType = params.get('appType') || options.appType || '';
-  if (appType === 'vue2' && params.get('vueVersion') === null && options.vueVersion === undefined) {
-    store.vueVersion = 2;
-  }
-  let filesMap = getTemplate(appType) as Record<string, string>;
-  if (options.initFiles && Object.keys(options.initFiles).length > 0) {
-    filesMap = options.initFiles;
-  } else if (location.hash) {
-    try {
-      const files = JSON.parse(atou(location.hash.slice(1)));
-      if (files && typeof files === 'object') {
-        filesMap = files as Record<string, string>;
-      }
-    } catch (e) {
-      if (import.meta.env.DEV) {
-        console.error('Failed to parse files from hash:', e);
-      }
+  if (appType === 'vue2' && params.get('vueVersion') === null) {
+    if (normalizeVueVersion(lastApplied.vueVersion) === undefined) {
+      store.vueVersion = 2;
     }
   }
+  // 由"分享链接"按钮生成的链接带 share=1：打开它的人应该看到分享出来的项目，
+  // 即使这个页面的宿主每次都传 initFiles（否则分享按钮对这类宿主永远不生效）
+  const fromShare = useSharedHash && params.get('share') === '1';
+  let filesMap: Record<string, string> | undefined = fromShare ? readSharedFiles() : undefined;
+  if (!filesMap && optionsInitFiles && Object.keys(optionsInitFiles).length > 0) {
+    filesMap = optionsInitFiles;
+  } else if (!filesMap && useSharedHash) {
+    filesMap = readSharedFiles();
+  }
+  filesMap ??= getTemplate(appType) as Record<string, string>;
 
   // 将键值对转换为虚拟文件
   const files: Record<string, File> = {};
@@ -213,7 +304,10 @@ function initFileSystem() {
   // 用户通过 initFiles / 分享链接传入文件但缺少 import-map.json 时，
   // 补充对应模板的默认 import map，避免预览崩溃且裸模块名（如 'vue'）无法解析
   if (!files[MapFile]) {
-    const defaultImportMap = (getTemplate(appType) as Record<string, string>)[MapFile];
+    // 没给 appType 时按文件内容推断该补哪套模板的依赖表
+    // （否则一律补 JS/TS 那一份，vue 等依赖解析不了，预览一片空白）
+    const templateType = appType || inferAppType(filesMap, store.vueVersion);
+    const defaultImportMap = (getTemplate(templateType) as Record<string, string>)[MapFile];
     if (typeof defaultImportMap === 'string') {
       files[MapFile] = new File(MapFile, defaultImportMap);
     }
@@ -222,11 +316,12 @@ function initFileSystem() {
   store.files = files;
 
   // 初始化入口文件
-  store.entry = params.get('entry') || options.entry || '';
+  store.entry = params.get('entry') || (lastApplied.entry as string | undefined) || '';
   if (!files[store.entry]) {
     store.entry = Object.keys(files)[0];
   }
-  store.activeFile = params.get('activeFile') || options.activeFile || store.entry;
+  store.activeFile =
+    params.get('activeFile') || (lastApplied.activeFile as string | undefined) || store.entry;
   if (!files[store.activeFile]) {
     store.activeFile = store.entry;
   }
@@ -352,17 +447,20 @@ watch(
             <FileBar />
           </template>
           <template #right>
+            <!-- 代码固定放 left、预览固定放 right；翻转布局由 Splitter 调换显示顺序。
+                 此前靠对调插槽名实现翻转，插槽内容会被卸载重建：编辑器重新初始化、预览整页重载 -->
             <Splitter
               class="main-splitter"
               min="0%"
               max="100%"
-              :show-left="store.reverse ? store.showPreview : store.showCode"
-              :show-right="store.reverse ? store.showCode : store.showPreview"
+              :reverse="store.reverse"
+              :show-left="store.showCode"
+              :show-right="store.showPreview"
             >
-              <template #[CodeSlotName]>
+              <template #left>
                 <CodeEditor />
               </template>
-              <template #[PreviewSlotName]>
+              <template #right>
                 <Preview @ready="emit('ready')" @error="(errs: Error[]) => emit('error', errs)" />
                 <Loading v-if="!loaded" />
               </template>

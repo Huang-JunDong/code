@@ -49,10 +49,6 @@
     0px 0px 15px rgba(0, 0, 0, 0.12), 0px 0px 25px rgba(0, 0, 0, 0.08);
   --codeplayer-copy-shadow: 0px 0px 2px rgba(0, 0, 0, 0.16),
     -2px 2px 8px rgba(0, 0, 0, 0.12), -4px 4px 12px rgba(0, 0, 0, 0.08);
-  .tippy-box {
-    box-shadow: 0px 0px 10px rgba(0, 0, 0, 0.16),
-      0px 0px 15px rgba(0, 0, 0, 0.12), 0px 0px 25px rgba(0, 0, 0, 0.08);
-  }
 }
 
 .codeplayer-theme-dark {
@@ -106,13 +102,27 @@
     0px 0px 15px rgba(0, 0, 0, 0.48), 0px 0px 25px rgba(0, 0, 0, 0.32);
   --codeplayer-copy-shadow: -10px 10px 10px rgba(0, 0, 0, 0.56),
     -15px 15px 15px rgba(0, 0, 0, 0.48), -25px 25px 25px rgba(0, 0, 0, 0.32);
-  .tippy-box {
-    background-color: #282828;
-    box-shadow: 0px 0px 10px rgba(0, 0, 0, 0.56),
-      0px 0px 15px rgba(0, 0, 0, 0.48), 0px 0px 25px rgba(0, 0, 0, 0.32);
-  }
 }
 
-.monaco-editor {
-  width: 100% !important;
+// 组件自己的 tooltip 主题：所有 tippy 实例统一用 theme="codeplayer-light" / "codeplayer-dark"
+// （见 utils/tooltip.ts）。此前是挂在 body 的主题 class 下选 .tippy-box，再加上全局的
+// .tippy-content 规则——宿主页面如果也用了 tippy，它的气泡会被一并改掉。
+.tippy-box[data-theme~='codeplayer-light'] {
+  color: #26323d;
+  background-color: @neutral-white;
+  // 浅色气泡的阴影沿用 tippy light 主题原来的那组（样式快照比对确认过是 1.4.1 实际生效的值）
+  box-shadow: 0px 0px 20px 4px rgba(154, 161, 177, 0.15),
+    0px 4px 80px -8px rgba(36, 40, 47, 0.25), 0px 4px 4px -2px rgba(91, 94, 105, 0.15);
+}
+
+.tippy-box[data-theme~='codeplayer-dark'] {
+  background-color: #282828;
+  box-shadow: 0px 0px 10px rgba(0, 0, 0, 0.56),
+    0px 0px 15px rgba(0, 0, 0, 0.48), 0px 0px 25px rgba(0, 0, 0, 0.32);
+}
+
+.tippy-box[data-theme~='codeplayer-light'] > .tippy-content,
+.tippy-box[data-theme~='codeplayer-dark'] > .tippy-content {
+  padding: 4px 8px;
+  font-size: 12px;
 }

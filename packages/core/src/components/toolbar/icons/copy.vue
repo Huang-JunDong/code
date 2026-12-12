@@ -1,54 +1,21 @@
 <script lang="ts" setup>
-import { ref, onMounted, watch } from 'vue';
+import { ref } from 'vue';
 import { store } from '@/store';
-import { message } from '@/utils';
-import tippy from 'tippy.js';
-import type { Instance, Props } from 'tippy.js';
+import { message, copyText } from '@/utils';
+import { useTooltip } from '@/utils/tooltip';
 import { TooltipText } from '@/constant';
 
-const reference = ref();
-let tippyDOM: Instance<Props> | undefined;
+const reference = ref<HTMLElement>();
+useTooltip(reference, () => TooltipText.CopyCode);
 
-onMounted(() => {
-  watch(
-    () => store.theme,
-    () => {
-      if (tippyDOM) {
-        tippyDOM.destroy();
-      }
-      tippyDOM = tippy(reference.value, {
-        content: TooltipText.CopyCode,
-        placement: 'bottom',
-        arrow: false,
-        theme: store.theme === 'dark' ? '' : 'light',
-      }) as unknown as Instance<Props>;
-    },
-    { immediate: true }
-  );
-});
-
-// 复制成功反馈与"复制链接"保持一致：统一走顶部 message 提示
+// 复制的是当前打开的这一个文件（不是整个项目），提示里带上文件名说清楚
 async function copyCode() {
   const code = store.files[store.activeFile]?.code || '';
   try {
-    await navigator.clipboard.writeText(code);
-    message('已将代码复制至剪切板', { type: 'success' });
-  } catch (error) {
-    // 非 HTTPS 环境或权限被拒绝时降级为 execCommand
-    try {
-      const textarea = document.createElement('textarea');
-      textarea.value = code;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      const ok = document.execCommand('copy');
-      textarea.remove();
-      if (!ok) throw new Error('execCommand copy failed', { cause: error });
-      message('已将代码复制至剪切板', { type: 'success' });
-    } catch {
-      message('复制失败: ' + String((error as Error)?.message || error), { type: 'danger' });
-    }
+    await copyText(code);
+    message(`已将 ${store.activeFile} 的代码复制至剪切板`, { type: 'success' });
+  } catch {
+    message('复制失败：当前环境不允许访问剪贴板', { type: 'danger' });
   }
 }
 </script>

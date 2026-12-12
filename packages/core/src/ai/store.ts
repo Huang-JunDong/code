@@ -13,19 +13,37 @@ const PERSIST_DEBOUNCE = 300;
 /** 对话历史最多保留的条数（控制 localStorage 体积） */
 const MAX_PERSISTED_MESSAGES = 50;
 
-export interface AiConfig {
-  providerId: string;
+/** 单个服务商自己的配置。空串表示"用这家服务商的预设值" */
+export interface AiProviderSettings {
+  /** 接口地址 */
   baseUrl: string;
-  /** 当前服务商的密钥 */
-  apiKey: string;
+  /** 模型 ID */
   model: string;
-  /** 记住密钥（默认 true 存 localStorage；关闭后密钥仅存会话级 sessionStorage） */
-  rememberKey: boolean;
+}
+
+export interface AiConfig {
+  /** 当前选中的服务商 */
+  providerId: string;
+  /**
+   * 各服务商自己的接口地址与模型，互不影响：此前地址和模型全局只有一份，
+   * 换一家服务商就把上一家填的覆盖掉了，再切回来只剩预设默认值
+   */
+  providers: Record<string, AiProviderSettings>;
   /**
    * 各服务商各自的密钥。按服务商隔离：切换服务商时只带出该服务商自己保存过的密钥，
    * 避免把 A 家的密钥随请求发到 B 家的接口
    */
   providerKeys: Record<string, string>;
+  /** 记住密钥（默认 true 存 localStorage；关闭后密钥仅存会话级 sessionStorage） */
+  rememberKey: boolean;
+}
+
+/** 当前服务商实际生效的配置：单独设过的用设过的值，没设的用预设值 */
+export interface AiActiveSettings {
+  preset: ReturnType<typeof getPreset>;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
 }
 
 export interface AiChatMessage {
@@ -57,20 +75,31 @@ function readJson(storage: Storage | undefined, key: string): Stored {
   }
 }
 
+/**
+ * 取 storage 对象。访问 `localStorage` 这个全局本身就会抛错的环境——没有 allow-same-origin 的 iframe、
+ * 浏览器设了"阻止所有 Cookie"——返回 undefined。`typeof localStorage` 这种检查拦不住：
+ * 它不会触发 getter，异常出在把 localStorage 当值取出来的那一刻
+ */
+function safeStorage(kind: 'local' | 'session'): Storage | undefined {
+  try {
+    return kind === 'local' ? localStorage : sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 function defaultConfig(): AiConfig {
-  const preset = getPreset('openai');
   return {
-    providerId: preset.id,
-    baseUrl: preset.baseUrl,
-    apiKey: '',
-    model: preset.models[0] ?? '',
-    rememberKey: true,
+    providerId: getPreset('openai').id,
+    providers: {},
     providerKeys: {},
+    rememberKey: true,
   };
 }
 
 const str = (value: unknown, fallback = ''): string =>
   typeof value === 'string' ? value : fallback;
+const trimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 const keyMap = (value: unknown): Record<string, string> => {
   const out: Record<string, string> = {};
   if (value && typeof value === 'object') {
@@ -80,12 +109,74 @@ const keyMap = (value: unknown): Record<string, string> => {
   }
   return out;
 };
+/** 各服务商的地址 / 模型配置表（持久化数据 → AiProviderSettings），结构不对的条目丢弃 */
+function settingsMap(value: unknown): Record<string, AiProviderSettings> {
+  const out: Record<string, AiProviderSettings> = {};
+  if (!value || typeof value !== 'object') return out;
+  for (const [id, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (raw && typeof raw === 'object') {
+      out[id] = {
+        baseUrl: trimmed((raw as { baseUrl?: unknown }).baseUrl),
+        model: trimmed((raw as { model?: unknown }).model),
+      };
+    }
+  }
+  return out;
+}
 
 /**
- * 由已保存的配置还原生效配置（纯函数，便于单测）。
- * - 模型：只有命中「已停用模型表」的才迁移到该供应商默认模型；其余不在预设列表里的
- *   模型 ID 是用户手填的，原样保留
- * - 密钥：兼容旧格式（只有一个 apiKey 字段，归属保存时的 providerId）
+ * 某个服务商生效的地址与模型（纯函数，便于单测）。
+ * - 留空 = 用预设值
+ * - 模型命中「已停用模型表」的换成预设的第一个模型；其余不在预设列表里的模型 ID
+ *   （新发布的模型、微调模型等手填的）原样保留
+ */
+export function resolveProviderSettings(
+  providerId: string,
+  settings?: Partial<AiProviderSettings> | null
+): AiProviderSettings {
+  const preset = getPreset(providerId);
+  const model = trimmed(settings?.model);
+  return {
+    baseUrl: trimmed(settings?.baseUrl) || preset.baseUrl,
+    model: !model || isRetiredModel(preset.id, model) ? (preset.models[0] ?? '') : model,
+  };
+}
+
+/** 某个服务商当前生效的全部请求参数（含密钥）。config.providerId 指向谁就是谁 */
+export function activeSettings(config: AiConfig): AiActiveSettings {
+  const preset = getPreset(config.providerId);
+  return {
+    preset,
+    ...resolveProviderSettings(preset.id, config.providers[preset.id]),
+    apiKey: config.providerKeys[preset.id] ?? '',
+  };
+}
+
+/**
+ * 校验一家服务商填写的地址与模型（配置弹窗用）。返回要显示在字段下方的错误，
+ * 没有问题时两个字段都是空串。
+ * - 地址：只有"自定义"没有预设地址，必须填；填了就必须是 http(s) 且不含空格
+ * - 模型：留空用预设的第一个模型；预设里没有模型的（自定义）必须填
+ */
+export function validateProviderSettings(
+  providerId: string,
+  settings?: Partial<AiProviderSettings> | null
+): { baseUrl: string; model: string } {
+  const preset = getPreset(providerId);
+  const baseUrl = trimmed(settings?.baseUrl);
+  const resolved = resolveProviderSettings(preset.id, settings);
+  if (!resolved.baseUrl) return { baseUrl: '请填写接口地址', model: '' };
+  if (baseUrl && !/^https?:\/\/\S+$/i.test(baseUrl)) {
+    return { baseUrl: '接口地址需以 http:// 或 https:// 开头，且不含空格', model: '' };
+  }
+  if (!resolved.model) return { baseUrl: '', model: '请填写模型 ID' };
+  return { baseUrl: '', model: '' };
+}
+
+/**
+ * 由已保存的配置还原（纯函数，便于单测）。
+ * - 兼容旧格式：地址和模型全局只有一份（baseUrl / model），归属保存时的 providerId；
+ *   密钥单独存为 apiKey / session.apiKey
  */
 export function resolveConfig(saved: Stored, session: Stored): AiConfig {
   const config = defaultConfig();
@@ -95,59 +186,55 @@ export function resolveConfig(saved: Stored, session: Stored): AiConfig {
   const rememberKey = saved.rememberKey !== false;
   const localKeys = keyMap(saved.providerKeys);
   const sessionKeys = keyMap(session?.providerKeys);
-  // 旧格式：密钥单独存为 apiKey / session.apiKey
   if (!localKeys[preset.id]) localKeys[preset.id] = str(saved.apiKey);
   if (!sessionKeys[preset.id]) sessionKeys[preset.id] = str(session?.apiKey);
 
-  let model = str(saved.model) || preset.models[0] || '';
-  if (isRetiredModel(preset.id, model)) model = preset.models[0] || '';
-
-  const providerKeys = rememberKey ? localKeys : sessionKeys;
+  const providers = settingsMap(saved.providers);
+  if (!providers[preset.id] && (trimmed(saved.baseUrl) || trimmed(saved.model))) {
+    providers[preset.id] = { baseUrl: trimmed(saved.baseUrl), model: trimmed(saved.model) };
+  }
   return {
     providerId: preset.id,
-    baseUrl: str(saved.baseUrl) || preset.baseUrl,
-    apiKey: providerKeys[preset.id] ?? '',
-    model,
+    providers,
+    providerKeys: rememberKey ? localKeys : sessionKeys,
     rememberKey,
-    providerKeys,
   };
 }
 
 function loadConfig(): AiConfig {
-  let localStorageRef: Storage | undefined;
-  let sessionStorageRef: Storage | undefined;
-  try {
-    localStorageRef = typeof localStorage !== 'undefined' ? localStorage : undefined;
-    sessionStorageRef = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined;
-  } catch {
-    // 存储被禁用（如第三方 iframe 的 storage partition 拒绝访问）
-  }
   return resolveConfig(
-    readJson(localStorageRef, AI_CONFIG_KEY),
-    readJson(sessionStorageRef, AI_CONFIG_SS_KEY)
+    readJson(safeStorage('local'), AI_CONFIG_KEY),
+    readJson(safeStorage('session'), AI_CONFIG_SS_KEY)
   );
 }
 
 function persistConfig() {
   try {
+    const active = activeSettings(aiConfig);
+    // baseUrl / model / apiKey 是"当前这家生效值"的冗余字段，只为兼容只认这几个字段的旧版本
     const base = {
       providerId: aiConfig.providerId,
-      baseUrl: aiConfig.baseUrl,
-      model: aiConfig.model,
       rememberKey: aiConfig.rememberKey,
+      providers: { ...aiConfig.providers },
+      baseUrl: active.baseUrl,
+      model: active.model,
     };
     if (aiConfig.rememberKey) {
       sessionStorage.removeItem(AI_CONFIG_SS_KEY);
-      // apiKey 为当前服务商密钥的冗余字段，兼容只认该字段的旧版本
       localStorage.setItem(
         AI_CONFIG_KEY,
-        JSON.stringify({ ...base, apiKey: aiConfig.apiKey, providerKeys: aiConfig.providerKeys })
+        JSON.stringify({
+          ...base,
+          apiKey: active.apiKey,
+          providerKeys: { ...aiConfig.providerKeys },
+        })
       );
     } else {
-      // 会话级：密钥仅入 sessionStorage，localStorage 不落盘任何密钥
+      // 会话级：密钥仅入 sessionStorage，localStorage 不落盘任何密钥。
+      // apiKey 是"当前这家密钥"的冗余字段，只为回退到旧版本时仍能读到
       sessionStorage.setItem(
         AI_CONFIG_SS_KEY,
-        JSON.stringify({ providerKeys: aiConfig.providerKeys })
+        JSON.stringify({ apiKey: active.apiKey, providerKeys: { ...aiConfig.providerKeys } })
       );
       localStorage.setItem(AI_CONFIG_KEY, JSON.stringify({ ...base, providerKeys: {} }));
     }
@@ -160,22 +247,36 @@ export const aiConfig = reactive<AiConfig>(loadConfig());
 
 watch(aiConfig, persistConfig, { deep: true });
 
-/** 由配置弹窗保存。弹窗内的编辑都是草稿，「取消」不会走到这里，已生效配置不受影响 */
+/** 切换当前使用的服务商（各服务商的配置互不影响，直接切即可） */
+export function switchAiProvider(providerId: string): void {
+  aiConfig.providerId = getPreset(providerId).id;
+}
+
+/**
+ * 由配置弹窗保存。弹窗内的编辑都是草稿，「取消」不会走到这里，已生效配置不受影响。
+ * 各服务商的草稿一次性全部生效；空密钥视为"没有密钥"，不再保留
+ */
 export function saveAiConfig(form: {
   providerId: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
   rememberKey: boolean;
+  /** 弹窗里各服务商的地址 / 模型草稿 */
+  providers: Record<string, Partial<AiProviderSettings>>;
+  /** 弹窗里各服务商的密钥草稿 */
+  providerKeys: Record<string, string>;
 }): void {
-  const apiKey = form.apiKey.trim();
+  const providers: Record<string, AiProviderSettings> = {};
+  for (const [id, settings] of Object.entries(form.providers)) {
+    providers[id] = { baseUrl: trimmed(settings.baseUrl), model: trimmed(settings.model) };
+  }
+  const providerKeys: Record<string, string> = {};
+  for (const [id, key] of Object.entries(form.providerKeys)) {
+    if (key.trim()) providerKeys[id] = key.trim();
+  }
   Object.assign(aiConfig, {
-    providerId: form.providerId,
-    baseUrl: form.baseUrl.trim(),
-    apiKey,
-    model: form.model.trim(),
+    providerId: getPreset(form.providerId).id,
     rememberKey: form.rememberKey,
-    providerKeys: { ...aiConfig.providerKeys, [form.providerId]: apiKey },
+    providers,
+    providerKeys,
   });
 }
 
@@ -189,12 +290,16 @@ export interface AiUsage {
 export const aiStore = reactive({
   panelOpen: false,
   configOpen: false,
+  /** 打开配置弹窗时定位到哪家服务商（空串 = 当前使用的这家） */
+  configProviderId: '',
   streaming: false,
   messages: [] as AiChatMessage[],
   /** 累计 token 用量（估算） */
   usage: { prompt: 0, completion: 0 } as AiUsage,
-  /** 对话历史超出本地存储配额，无法继续保存（面板据此给出提示） */
+  /** 对话历史无法继续保存到本地（面板据此给出提示）：见 persistBlocked 区分原因 */
   persistFailed: false,
+  /** true：当前环境根本不允许使用本地存储（不是内容太大） */
+  persistBlocked: false,
 });
 
 /**
@@ -280,14 +385,16 @@ function persistMessagesNow() {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
+  const storage = safeStorage('local');
   try {
+    if (!storage) throw new DOMException('Storage is not available', 'SecurityError');
     if (aiStore.messages.length === 0) {
       // 没有对话（从未发起，或刚被清空）：移除记录，不写回一条空的
       // （清空本身也会触发监听，没有这一步的话 300ms 后本地会重新出现一条空历史）
-      localStorage.removeItem(AI_CHAT_KEY);
+      storage.removeItem(AI_CHAT_KEY);
     } else {
       const messages = aiStore.messages.slice(-MAX_PERSISTED_MESSAGES).map(toPersistedMessage);
-      localStorage.setItem(
+      storage.setItem(
         AI_CHAT_KEY,
         JSON.stringify({
           messages,
@@ -296,9 +403,11 @@ function persistMessagesNow() {
       );
     }
     aiStore.persistFailed = false;
-  } catch {
-    // 配额超限等场景：标记出来由面板提示（内存态不受影响）
+    aiStore.persistBlocked = false;
+  } catch (error) {
+    // 面板据此提示（内存态不受影响）。SecurityError = 环境不允许存；其余多半是配额超限
     aiStore.persistFailed = true;
+    aiStore.persistBlocked = error instanceof Error && error.name === 'SecurityError';
   }
 }
 
@@ -308,10 +417,8 @@ if (typeof window !== 'undefined') {
 }
 
 function restoreMessages() {
-  const saved = readJson(
-    typeof localStorage !== 'undefined' ? localStorage : undefined,
-    AI_CHAT_KEY
-  );
+  // 模块加载时执行：这里抛错会让整个组件在 import 阶段白屏（不只是 AI 面板不可用）
+  const saved = readJson(safeStorage('local'), AI_CHAT_KEY);
   if (!saved) return;
   const messages = hydrateMessages(saved);
   if (messages.length) aiStore.messages = messages;
@@ -346,8 +453,9 @@ export function clearMessages() {
     persistTimer = null;
   }
   aiStore.persistFailed = false;
+  aiStore.persistBlocked = false;
   try {
-    localStorage.removeItem(AI_CHAT_KEY);
+    safeStorage('local')?.removeItem(AI_CHAT_KEY);
   } catch {
     // 存储不可用时忽略
   }

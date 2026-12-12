@@ -125,9 +125,9 @@ describe('compileModulesForPreview 模块转换', () => {
     );
     const { modules } = await compileModulesForPreview(params);
     expect(modules.find((m) => m.includes('__modules__["lazy.ts"]'))).toBeTruthy();
-    expect(
-      modules.find((m) => m.includes('__modules__["main.js"]'))!
-    ).toContain('__dynamic_import__("lazy.ts")');
+    expect(modules.find((m) => m.includes('__modules__["main.js"]'))!).toContain(
+      '__dynamic_import__("lazy.ts")'
+    );
   });
 
   it('../ 上级路径导入被归一化解析', async () => {
@@ -271,5 +271,166 @@ describe('compileModulesForPreview 模块转换', () => {
     const svgModule = modules.find((m) => m.includes('__modules__["logo.svg"]'))!;
     expect(svgModule).toContain('data:image/svg+xml');
     expect(svgModule).toContain('__module__.default');
+  });
+});
+
+describe('模块转换：全链路审查发现的问题', () => {
+  const entryHtml = (body: string) => ({ 'index.html': `<body>${body}</body>` });
+
+  it('类继承从相对路径导入的类：顶层 / 默认导出 / 函数体内都不崩，产物是合法脚本', async () => {
+    // 此前取 parentStack[1] 定位插入点，类自己就是顶层语句时它是 undefined，整次编译抛错
+    for (const body of [
+      'class Foo extends Base {}\nconsole.log(Foo);',
+      'export default class extends Base {}',
+      'function make() { class Foo extends Base {} return Foo }\nconsole.log(make);',
+    ]) {
+      const params = makeParams(
+        {
+          ...entryHtml('<script type="module">import "./main.js";</script>'),
+          'main.js': `import { Base } from "./base.js";\n${body}`,
+          'base.js': 'export class Base {}',
+        },
+        'index.html'
+      );
+      const { modules } = await compileModulesForPreview(params);
+      const main = modules.find((m) => m.includes('__modules__["main.js"]'))!;
+      expect(main).toContain('const Base = __import_1__.Base');
+      expect(() => new Function(main)).not.toThrow();
+    }
+  });
+
+  it('从 npm 包再导出不再被当成缺失文件', async () => {
+    const params = makeParams(
+      {
+        ...entryHtml('<script type="module">import "./a.js"; import "./b.js";</script>'),
+        'a.js': 'export { ref } from "vue";',
+        'b.js': 'export * from "vue";',
+        'import-map.json': JSON.stringify({ imports: { vue: 'https://esm.sh/vue@3.5.47' } }),
+      },
+      'index.html'
+    );
+    const { modules } = await compileModulesForPreview(params);
+    expect(params.result.errors).toEqual([]);
+    const a = modules.find((m) => m.includes('__modules__["a.js"]'))!;
+    expect(a).toContain('import { ref } from "vue"');
+    expect(a).toContain('__export__(__module__, "ref", () => ref)');
+    expect(modules.find((m) => m.includes('__modules__["b.js"]'))!).toContain(
+      'import * as __reexport_0__ from "vue"'
+    );
+  });
+
+  it('依赖没在 import-map.json 里声明时给出明确报错（此前预览空白且没有任何提示）', async () => {
+    const files = {
+      ...entryHtml('<script type="module">import "./main.js";</script>'),
+      'main.js': 'import { createApp } from "vue";',
+    };
+    const missing = makeParams(files, 'index.html');
+    await compileModulesForPreview(missing);
+    expect(missing.result.errors.map((e) => e.message).join('\n')).toMatch(
+      /"vue".*import-map\.json/
+    );
+
+    // 以 "/" 结尾的前缀映射同样算已声明；带协议的地址不需要 import-map
+    const declared = makeParams(
+      {
+        ...files,
+        'main.js': 'import x from "antd/lib/x";\nconst url = import("https://esm.sh/lodash@4");',
+        'import-map.json': JSON.stringify({ imports: { 'antd/': 'https://esm.sh/antd@5/' } }),
+      },
+      'index.html'
+    );
+    await compileModulesForPreview(declared);
+    expect(declared.result.errors).toEqual([]);
+  });
+
+  it('import-map.json 不是合法 JSON 时报错，而不是让所有依赖都报"未声明"', async () => {
+    const params = makeParams(
+      {
+        ...entryHtml('<script type="module">import "./main.js";</script>'),
+        'main.js': 'import "vue";',
+        'import-map.json': '{ "imports": {',
+      },
+      'index.html'
+    );
+    await compileModulesForPreview(params);
+    expect(params.result.errors).toHaveLength(1);
+    expect(params.result.errors[0].message).toMatch(/import-map\.json 不是合法的 JSON/);
+  });
+
+  it('入口里有多段内联模块脚本时只声明一次模块对象', async () => {
+    const params = makeParams(
+      entryHtml(
+        '<script type="module">const a = 1; console.log(a);</script><p>hi</p><script type="module">console.log("second");</script>'
+      ),
+      'index.html'
+    );
+    const { modules, html } = await compileModulesForPreview(params);
+    const entry = modules[modules.length - 1];
+    expect(entry.match(/const __module__ =/g)).toHaveLength(1);
+    expect(() => new Function(entry)).not.toThrow();
+    expect(html[0]).toContain('<p>hi</p>');
+  });
+
+  it('<script src> 的 type 写在 src 之后、或不带引号，仍只按模块脚本处理一次', async () => {
+    // 此前要求 type 在 src 之前且带引号，否则被当成经典脚本原样内联，同时又按模块编译
+    for (const tag of [
+      '<script src="./main.js" type="module"></script>',
+      '<script src=./main.js type=module></script>',
+    ]) {
+      const params = makeParams(
+        {
+          'index.html': `<body>${tag}</body>`,
+          'main.js': 'import "./util.js"; console.log("ran");',
+          'util.js': 'export const ok = 1;',
+        },
+        'index.html'
+      );
+      const { modules, html } = await compileModulesForPreview(params);
+      expect(modules.find((m) => m.includes('__modules__["main.js"]'))).toBeTruthy();
+      expect(modules.find((m) => m.includes('__modules__["util.js"]'))).toBeTruthy();
+      expect(html[0]).not.toContain('import "./util.js"');
+      expect(html[0]).not.toContain('<script');
+    }
+  });
+
+  it('入口引用了不存在的脚本时报错，而不是悄悄删掉', async () => {
+    for (const tag of [
+      '<script type="module" src="./missing.js"></script>',
+      '<script src="./missing.js"></script>',
+    ]) {
+      const params = makeParams({ 'index.html': `<body>${tag}</body>` }, 'index.html');
+      await compileModulesForPreview(params);
+      expect(params.result.errors.map((e) => e.message).join('\n')).toMatch(
+        /index\.html.*missing\.js/
+      );
+    }
+  });
+
+  it('找不到相对导入的文件时，报错里带上引用方', async () => {
+    const params = makeParams(
+      {
+        ...entryHtml('<script type="module">import "./main.js";</script>'),
+        'main.js': 'import { x } from "./missing.js";',
+      },
+      'index.html'
+    );
+    await expect(compileModulesForPreview(params)).rejects.toThrow(/\[main\.js\].*missing\.js/);
+  });
+
+  it('父组件的样式排在子组件样式之后（与 Vite 一致，可覆盖子组件样式）', async () => {
+    const params = makeParams(
+      {
+        ...entryHtml('<script type="module">import "./parent.js";</script>'),
+        'parent.js': 'import "./child.js";',
+        'child.js': '',
+      },
+      'index.html'
+    );
+    (params.fileMap['parent.js'] as File).compiled.css = '.box { color: red; }';
+    (params.fileMap['child.js'] as File).compiled.css = '.box { color: blue; }';
+    const { styles } = await compileModulesForPreview(params);
+    expect(styles.indexOf('.box { color: red; }')).toBeGreaterThan(
+      styles.indexOf('.box { color: blue; }')
+    );
   });
 });

@@ -24,6 +24,16 @@ export interface AiHttpError extends Error {
   status: number;
 }
 
+/**
+ * 流进行中服务商下发错误（HTTP 状态是 200，错误藏在数据里）。
+ * 常见于中转网关：限流、欠费、内容审查中断等。不停下来的话，半截回答会被当成正常完成。
+ */
+export interface AiStreamError extends Error {
+  name: 'AiStreamError';
+  /** 服务商给的错误类型 / 代码 */
+  code?: string;
+}
+
 /** name 固定为 TimeoutError：连接超时 / 流式空闲超时 */
 export interface AiTimeoutError extends Error {
   name: 'TimeoutError';
@@ -57,6 +67,10 @@ export function isAiTimeoutError(error: unknown): error is AiTimeoutError {
   return error instanceof Error && error.name === 'TimeoutError';
 }
 
+export function isAiStreamError(error: unknown): error is AiStreamError {
+  return error instanceof Error && error.name === 'AiStreamError';
+}
+
 function timeoutError(message: string): AiTimeoutError {
   const e = new Error(message) as AiTimeoutError;
   e.name = 'TimeoutError';
@@ -67,6 +81,37 @@ function httpError(status: number, detail: string): AiHttpError {
   const e = new Error(`请求失败（${status}）：${detail}`) as AiHttpError;
   e.name = 'AiHttpError';
   e.status = status;
+  return e;
+}
+
+/**
+ * 流里的错误事件：
+ * - OpenAI 兼容格式：`{"error":{"message":"…","type":"…","code":"…"}}`（error 也可能是字符串）
+ * - Anthropic：`{"type":"error","error":{"type":"overloaded_error","message":"…"}}`
+ * 不是错误事件返回 null。
+ */
+function streamErrorOf(json: unknown): { detail: string; code?: string } | null {
+  if (!json || typeof json !== 'object') return null;
+  const record = json as Record<string, unknown>;
+  const error = record.type === 'error' ? (record.error ?? record) : record.error;
+  if (!error) return null;
+  if (typeof error === 'string') {
+    return { detail: error.trim().slice(0, 300) || '未知错误' };
+  }
+  if (typeof error !== 'object') return null;
+  const { message, type, code } = error as Record<string, unknown>;
+  const detail = typeof message === 'string' && message.trim() ? message.trim() : '';
+  if (!detail && !type && !code) return null;
+  return {
+    detail: (detail || '未知错误').slice(0, 300),
+    code: [type, code].find((value): value is string => typeof value === 'string' && !!value),
+  };
+}
+
+function streamError(detail: string, code?: string): AiStreamError {
+  const e = new Error(`模型服务返回错误：${detail}`) as AiStreamError;
+  e.name = 'AiStreamError';
+  e.code = code;
   return e;
 }
 
@@ -117,12 +162,37 @@ async function readSseStream(
   response: Response,
   controller: AbortController,
   callbacks: AiStreamCallbacks,
-  extract: (data: string) => string | null
+  extract: (json: unknown) => string | null
 ): Promise<string> {
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let full = '';
+
+  const consume = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const data = trimmed.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+    let json: unknown;
+    try {
+      json = JSON.parse(data);
+    } catch {
+      // 非法 JSON 片段忽略
+      return;
+    }
+    // 服务商在流里报错：立刻停，不能把已经收到的半截当成完整回答
+    const failure = streamErrorOf(json);
+    if (failure) {
+      reader.cancel().catch(() => {});
+      throw streamError(failure.detail, failure.code);
+    }
+    const text = extract(json);
+    if (text) {
+      full += text;
+      callbacks.onDelta(text);
+    }
+  };
 
   while (true) {
     if (controller.signal.aborted) {
@@ -139,27 +209,19 @@ async function readSseStream(
       if (controller.signal.aborted) throw abortReasonOf(controller.signal);
       throw error;
     }
-    if (chunk.done) break;
+    if (chunk.done) {
+      // 流结束：把解码器和缓冲区里的残留处理掉。
+      // 有些网关的最后一个事件不带结尾换行，不处理的话这一段增量会丢
+      buffer += decoder.decode();
+      if (buffer) consume(buffer);
+      break;
+    }
     callbacks.onActivity();
     buffer += decoder.decode(chunk.value, { stream: true });
 
     const lines = buffer.split('\n');
     buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const data = trimmed.slice(5).trim();
-      if (!data || data === '[DONE]') continue;
-      try {
-        const text = extract(data);
-        if (text) {
-          full += text;
-          callbacks.onDelta(text);
-        }
-      } catch {
-        // 非法 JSON 片段忽略
-      }
-    }
+    for (const line of lines) consume(line);
   }
   return full;
 }
@@ -172,13 +234,14 @@ async function streamOnce(
 ): Promise<string> {
   const { api, baseUrl, apiKey, model, messages } = options;
   const base = baseUrl.replace(/\/+$/, '');
-  const extractOpenai = (data: string): string | null => {
-    const json = JSON.parse(data);
-    return json?.choices?.[0]?.delta?.content ?? null;
+  const extractOpenai = (json: unknown): string | null => {
+    const delta = (json as { choices?: Array<{ delta?: { content?: string | null } }> })
+      ?.choices?.[0]?.delta;
+    return delta?.content ?? null;
   };
-  const extractAnthropic = (data: string): string | null => {
-    const json = JSON.parse(data);
-    if (json?.type === 'content_block_delta' && json?.delta?.text) return json.delta.text;
+  const extractAnthropic = (json: unknown): string | null => {
+    const event = json as { type?: string; delta?: { text?: string } };
+    if (event?.type === 'content_block_delta' && event?.delta?.text) return event.delta.text;
     return null;
   };
 

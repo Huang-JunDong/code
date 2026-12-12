@@ -112,7 +112,7 @@ const toggleMobileFileBar = () => {
     }
   }
 }
-@media (max-width: 768px) {
+@media (max-width: @breakpoint-mobile) {
   .toolbar-icon {
     width: 32px;
     height: 32px;

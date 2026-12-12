@@ -42,6 +42,20 @@ describe('parseAiReply 代码块解析', () => {
     const { blocks } = parseAiReply(reply);
     expect(blocks).toHaveLength(0);
   });
+
+  it('代码内容里含有 ```：外层用更长的围栏时不会被从中间截断', () => {
+    const code = 'const md = "```";\nexport default md;';
+    const reply = `修改：\n\n\`\`\`\`js:main.js\n${code}\n\`\`\`\`\n完成。`;
+    const { blocks, text } = parseAiReply(reply);
+    expect(blocks).toHaveLength(1);
+    // 此前只认恰好三个反引号，解析出的代码只有 const md = "，半截卡片还能被接受写入
+    expect(blocks[0].code).toBe(code);
+    expect(text).not.toContain('export default');
+
+    const segments = parseMessageSegments(reply, false).filter((s) => s.type === 'code');
+    expect(segments).toHaveLength(1);
+    expect(segments[0].type === 'code' && segments[0].code).toBe(code);
+  });
 });
 
 describe('isValidTargetFilename', () => {
@@ -51,12 +65,15 @@ describe('isValidTargetFilename', () => {
     expect(isValidTargetFilename('组件.测试.ts')).toBe(true);
   });
 
-  it('非法：目录分隔 / 穿越 / 空白 / 无扩展名', () => {
+  it('非法：目录分隔 / 穿越 / 空白 / 无扩展名 / 在 URL 里有含义的字符', () => {
     expect(isValidTargetFilename('src/main.js')).toBe(false);
     expect(isValidTargetFilename('../evil.js')).toBe(false);
     expect(isValidTargetFilename('my file.js')).toBe(false);
     expect(isValidTargetFilename('noext')).toBe(false);
     expect(isValidTargetFilename('')).toBe(false);
+    expect(isValidTargetFilename('a?b.ts')).toBe(false);
+    expect(isValidTargetFilename('a*b.ts')).toBe(false);
+    expect(isValidTargetFilename('a:b.ts')).toBe(false);
   });
 
   it('文件名规则与文件栏一致：文件栏不允许创建的文件类型，AI 也不能写入', () => {

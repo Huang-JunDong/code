@@ -5,7 +5,15 @@ import prettierRecommended from 'eslint-plugin-prettier/recommended';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'types/**', 'node_modules/**', 'src/assets/**'],
+    // tmgrammars 是第三方 TextMate 语法文件（原样引入，不做格式化与规则检查）；
+    // 不过滤的话 lint 会被它们的既有写法卡住，--fix 还会把上万个文件行重排一遍
+    ignores: [
+      'dist/**',
+      'types/**',
+      'node_modules/**',
+      'src/assets/**',
+      'src/components/monaco-editor/tmgrammars/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

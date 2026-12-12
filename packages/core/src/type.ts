@@ -154,7 +154,7 @@ export interface OnlineEditorOptions {
    */
   github?: string;
   /**
-   * @description_en Mobile height as a percentage of the visible viewport (10-100). Default 90. Only applies when the component fills the viewport on mobile
+   * @description_en Mobile height as a percentage of the visible viewport (10-100). Default 100 (fills the real visible height). Only applies when the component fills the viewport on mobile
    * @description_zh 移动端高度占可视视口的百分比（10-100），默认 100（自动铺满真实可视高度，避免浏览器地址栏压住底部工具栏）。设为 90 等值可在底部留出空隙。仅移动端且组件铺满视口时生效
    */
   mobileHeightVh?: number;
