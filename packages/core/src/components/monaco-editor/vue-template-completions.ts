@@ -10,8 +10,6 @@ import {
   type editor as monacoEditor,
 } from 'monaco-editor';
 
-const TRIGGER_RE = /[\s<:"'{@]/;
-
 const GLOBAL_ATTRS = [
   'class',
   'id',

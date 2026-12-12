@@ -5,8 +5,9 @@
 - **测试范围**：8 模板 × 控制台零报错、14 项编辑器/文件/工具栏/预览功能、13 项 URL 参数矩阵、5 项移动端适配、7 项 AI 面板、9 项边界情况
 - **结果**：**88 用例 = 83 PASS + 5 SKIP（单文件模板无文件切换，合理跳过）+ 0 FAIL**；静态回归 lint / tsc / 59 单测 / 双包构建全绿
 
-> **状态说明（2026-12-12 补注）**：本报告是测试过程的流水记录，内容止于 1.2.x，之后的改动见 [CHANGELOG.md](./CHANGELOG.md)。阅读下文时注意：
+> **状态说明（2026-12-12 补注）**：本报告是测试过程的流水记录，内容止于 1.2.x，之后的改动见 [CHANGELOG.md](../CHANGELOG.md)。阅读下文时注意：
 >
+> - 本文件自 1.5.2 起从仓库根目录移到 `docs/` 目录
 > - 「追加轮 3 → 已知限制」中的"纯 ts/js 项目相对导入误报 2307"是当时的结论，**已在 1.5.0 修复**（见 CHANGELOG「项目里的文件互相 import 一律画红线」）
 > - 第四节第 4 条称 SSE / 超时 / 重试"由 68 个单测覆盖"，与当时的事实不符（当时并没有这部分单测）；1.4.1 起由 `packages/core/src/ai/client.spec.ts` 覆盖
 > - 文中的用例数、单测数都是当时的数字（1.5.0 发布时为 196 个单测、浏览器回归 8 套 291 条）
@@ -237,13 +238,12 @@
 
 ### 浏览器验证
 - AI 面板默认模型 pill 显示 `gpt-5` ✓
+- 三条建议芯片为新示例 ✓
+- 配置模态逐供应商 datalist 联动全部显示新模型 ✓
+- 老用户 gpt-4o-mini 自动迁移 → pill 显示 `gpt-5`；自定义模型保留 ✓
 
 ---
 
-### 发布过程说明
-- npmjs 对本包（15.5MB 压缩 / 62.8MB 解压）的 staged 处理队列异常缓慢（首次发布 20+ 分钟未消化），期间该版本不可查询且阻止重复发布（409）。最终 1.2.0 与 1.2.1 均已入库，`dist-tags.latest = 1.2.0`。
-- 1.2.1 为绕过 staged 阻塞的重复发布（内容与 1.2.0 一致，仅版本号不同），Automation token 无 unpublish 权限无法删除；`^1.2.0` 范围可能安装到 1.2.1，功能完全一致，无影响。
-- npm 登录新 token 存于系统凭据管理器（npm login），`.npmrc` 中不要再写显式 npmjs authToken（旧 token 会覆盖 keytar 新 token 导致 401）。
 ## 追加轮 5：编辑器右键菜单中文化 + 全项目本地化终扫
 
 ### 背景
@@ -264,10 +264,6 @@ title / aria-label / placeholder / toast message 全量 grep：项目自身文�
 - 真实右键菜单：Playwright 无法在自动化中触发 Monaco 自绘菜单（target 逻辑限制），翻译层机制已通过 DOM 注入验证；真实用户右键时 Observer 按同机制翻译。
 - 回归：T8 8/8（诊断不受影响）、tsc、68 单测、构建全绿。
 
-- 三条建议芯片为新示例 ✓
-- 配置模态逐供应商 datalist 联动全部显示新模型 ✓
-- 老用户 gpt-4o-mini 自动迁移 → pill 显示 gpt-5；自定义模型保留 ✓
-
 ## 五、复跑方式
 ```bash
 # 前置：core 构建产物 + dev server（website 消费 dist，重建 core 后需重启 dev server）
@@ -283,3 +279,10 @@ node t5-urlparams.mjs          # URL 参数矩阵 ×13
 node t6-mobile-ai.mjs          # 移动端 375px + AI 面板
 ```
 每个用例均采集：控制台 error/warning、pageerror（含堆栈）、requestfailed（排除已知 CDN），并以用例 ID 关联归档（`$TEMP/audit-t*.json`）。
+
+---
+
+## 六、发布过程说明（1.2.0 / 1.2.1）
+- npmjs 对本包（15.5MB 压缩 / 62.8MB 解压）的 staged 处理队列异常缓慢（首次发布 20+ 分钟未消化），期间该版本不可查询且阻止重复发布（409）。最终 1.2.0 与 1.2.1 均已入库，`dist-tags.latest = 1.2.0`。
+- 1.2.1 为绕过 staged 阻塞的重复发布（内容与 1.2.0 一致，仅版本号不同），Automation token 无 unpublish 权限无法删除；`^1.2.0` 范围可能安装到 1.2.1，功能完全一致，无影响。
+- npm 登录新 token 存于系统凭据管理器（npm login），`.npmrc` 中不要再写显式 npmjs authToken（旧 token 会覆盖 keytar 新 token 导致 401）。

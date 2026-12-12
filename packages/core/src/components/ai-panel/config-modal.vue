@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, computed, ref, onMounted, onBeforeUnmount } from 'vue';
+import { reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { AI_PROVIDERS, getPreset } from '@/ai/providers';
 import {
   aiConfig,

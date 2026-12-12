@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc && vite build && node ./scripts/index.js",
+    "build": "vue-tsc && vite build",
     "preview": "vite preview"
   },
   "devDependencies": {

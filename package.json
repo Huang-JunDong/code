@@ -4,12 +4,12 @@
   "description": "一个浏览器代码编辑&可视化运行 web 组件，支持 vue/react 等代码的浏览器编辑及运行",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "pnpm --filter online-editor test"
   },
   "private": true,
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "workspaces": [
     "packages/*"
   ]

@@ -1,6 +1,6 @@
 {
   "name": "online-editor",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "浏览器代码编辑器 & 可视化运行组件，支持 Vue/React 等框架的在线编辑与预览",
   "keywords": [
     "code-editor",
@@ -60,7 +60,8 @@
     "dev": "vite build --watch",
     "build": "vue-tsc && vite build",
     "preview": "vite preview",
-    "lint": "eslint . --fix",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "test": "vitest run"
   },
   "peerDependencies": {
@@ -85,7 +86,6 @@
     "monaco-editor-textmate": "^4.0.0",
     "monaco-languageserver-types": "0.4.1",
     "monaco-textmate": "^3.0.1",
-    "monaco-volar": "^0.4.0",
     "onigasm": "^2.2.5",
     "path-browserify": "^1.0.1",
     "sass": "^1.108.2",

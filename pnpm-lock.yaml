@@ -64,9 +64,6 @@ importers:
       monaco-textmate:
         specifier: ^3.0.1
         version: 3.0.1(onigasm@2.2.5)
-      monaco-volar:
-        specifier: ^0.4.0
-        version: 0.4.0
       onigasm:
         specifier: ^2.2.5
         version: 2.2.5
@@ -160,7 +157,7 @@ importers:
     dependencies:
       online-editor:
         specifier: ^1.5.1
-        version: 1.5.1(@typescript-eslint/types@8.74.0)(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
+        version: 1.5.1(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
     devDependencies:
       '@types/node':
         specifier: ^26.6.11
@@ -3889,7 +3886,7 @@ snapshots:
     dependencies:
       lru-cache: 5.1.1
 
-  online-editor@1.5.1(@typescript-eslint/types@8.74.0)(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)):
+  online-editor@1.5.1(@volar/language-service@2.4.32(typescript@6.0.3))(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       '@babel/standalone': 7.29.17
       '@volar/jsdelivr': 2.4.32(typescript@6.0.3)

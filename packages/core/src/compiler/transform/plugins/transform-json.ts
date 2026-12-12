@@ -1,6 +1,6 @@
 import { Hooks, CompilerPluginParams } from '@/compiler/type';
 import { MapFile } from '@/constant';
-import { collectErrors, getErrorResult } from './utils';
+import { getErrorResult } from './utils';
 
 /**
  * JSON 文件编译为 ES 模块：`import data from './data.json'` 直接可用。
