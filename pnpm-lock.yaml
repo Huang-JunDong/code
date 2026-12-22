@@ -14,13 +14,13 @@ importers:
         specifier: ^7.29.17
         version: 7.29.17
       '@volar/jsdelivr':
-        specifier: ^2.4.32
+        specifier: ~2.4.32
         version: 2.4.32(typescript@6.0.3)
       '@volar/monaco':
-        specifier: ^2.4.32
+        specifier: ~2.4.32
         version: 2.4.32(typescript@6.0.3)
       '@volar/typescript':
-        specifier: ^2.4.32
+        specifier: ~2.4.32
         version: 2.4.32(typescript@6.0.3)
       '@vue/compiler-sfc':
         specifier: ^3.5.47

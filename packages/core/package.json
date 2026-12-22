@@ -63,9 +63,9 @@
   },
   "dependencies": {
     "@babel/standalone": "^7.29.17",
-    "@volar/jsdelivr": "^2.4.32",
-    "@volar/monaco": "^2.4.32",
-    "@volar/typescript": "^2.4.32",
+    "@volar/jsdelivr": "~2.4.32",
+    "@volar/monaco": "~2.4.32",
+    "@volar/typescript": "~2.4.32",
     "@vue/compiler-sfc": "^3.5.47",
     "@vue/language-core": "^3.4.0",
     "@vue/language-service": "^3.4.0",
